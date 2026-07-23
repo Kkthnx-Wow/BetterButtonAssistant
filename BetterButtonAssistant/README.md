@@ -13,7 +13,7 @@
 
 ## Overview
 
-Blizzard's **Assisted Combat** tells you what to cast next, but the default suggestion is plain and disconnected from the rest of your UI. **BetterButtonAssistant** rebuilds it into a single, polished action-button: authentic Blizzard icon-frame art, the real keybind for the suggested spell, a cooldown swipe, a proc glow, and tullaRange-style range coloring — all configurable.
+Blizzard's **Assisted Combat** tells you what to cast next, but the default suggestion is plain and disconnected from the rest of your UI. **BetterButtonAssistant** rebuilds it into a polished, queue-first display — the classic action-button plus a preview of the upcoming rotation (procs float to the front). Icon 1 keeps everything you expect: authentic Blizzard icon-frame art, the real keybind for the suggested spell, a cooldown swipe, a proc glow, and tullaRange-style range coloring — all configurable.
 
 It stays out of your way with good defaults, but opens up a full options panel when you want to tune size, placement, visibility, and feel.
 
@@ -97,7 +97,7 @@ Open the options with `/bba` (or via **Game Menu → Options → AddOns → Bett
 | **Visuals** | Button Size, Scale, Pixel-Perfect Scale, Frame Strata, Show Border, Proc Glow, Glow Style, Glow Color, Range & Usability Coloring, Show Tooltip, Use Masque |
 | **Visibility** | Show When, Alpha (In Combat), Alpha (Out of Combat), Hide in Vehicle, Hide When Mounted |
 | **Keybinds & Cooldowns** | Show Keybinds, Keybind Font Size, Show Cooldown, Show Cast Progress, Empower Release Stage |
-| **Rotation** | Check Visible Buttons, Rotation Queue Preview, Queue Count, Queue Icon Size, Queue Icon Spacing, Queue: Combat Only, Queue Alignment, Queue Layout Direction, **Queue Position**, Resource Pooling Tint, Pooling Threshold |
+| **Rotation** | Check Visible Buttons, Queue Length, Queue Icon Size, Queue Icon Spacing, **Queue Growth**, Queue: Combat Only, Queue Keybinds, Queue Cooldowns, Queue Proc Glow, Queue Dim Unusable, Resource Pooling Tint, Pooling Threshold |
 | **Performance** | Update Rate, Update Rate (Out of Combat) |
 | **Companions** | Companion Cooldown Numbers, Interrupt Indicator, Interrupt Watches, Interrupt Glow, Interrupt Spacing, **Interrupt Position**, Nameplate Enemy Counter, Counter: Combat Only, Counter: Minimum Enemies, Target Range Readout, Range Readout: Combat Only, Defensives Tracker, Defensive Glow, Defensive Glow Color, Defensives: Combat Only, Defensive Icon Size, Defensive Spacing, **Defensive Position**, Trinket Tracker, Trinkets: On-Use Only, Trinkets: Combat Only, Trinket Icon Size, Trinket Spacing, **Trinket Position** |
 | **Advanced** | Moving Override (per-spec enable + fallback spell), Spell Range List (per-spec, row editor), Personal Defensives (per-spec, row editor, health threshold), Trinket Blacklist (account-wide, item row editor), Reset Current Spec |

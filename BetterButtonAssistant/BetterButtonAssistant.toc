@@ -67,7 +67,14 @@ Modules\Trinkets.lua
 Modules\Defensives.lua
 Modules\GapClosers.lua
 
-# Settings panel, then the boot file (SavedVariables init, always-on events,
-# master tick). Init.lua is last so every module has already registered.
-Config.lua
+# Options — Blizzard Settings panel, split per page. Widgets first (creates
+# NS.Options), Core last (assembles the category and owns /bba).
+Options\Widgets.lua
+Options\General.lua
+Options\Companions.lua
+Options\Advanced.lua
+Options\Core.lua
+
+# Boot file (SavedVariables init, always-on events, master tick). Loads last
+# so every module has already registered its handlers and layout hooks.
 Core\Init.lua
