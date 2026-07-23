@@ -244,3 +244,26 @@ function NS.RelayoutCompanionAnchorsIfNeeded()
 	lastLayoutSig = sig
 	NS.RelayoutCompanionAnchors()
 end
+
+-- Full layout pass (settings/spec changes, not per tick): every feature sizes
+-- its own widgets, then everything is re-anchored. Each pass is nil-guarded so
+-- a feature file can be removed without touching this list.
+local LAYOUT_PASSES = {
+	"LayoutInterrupt",
+	"LayoutNameplateCounter",
+	"LayoutRangeReadout",
+	"TrinketLayoutPass",
+	"QueueLayoutPass",
+	"DefensiveLayoutPass",
+	"GapCloserLayoutPass",
+}
+
+function NS.LayoutCompanions()
+	for i = 1, #LAYOUT_PASSES do
+		local fn = NS[LAYOUT_PASSES[i]]
+		if fn then
+			fn()
+		end
+	end
+	NS.RelayoutCompanionAnchors()
+end

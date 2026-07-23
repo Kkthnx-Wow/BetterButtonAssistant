@@ -253,7 +253,7 @@ NS.GlowColorPresets = {
 -- ---------------------------------------------------------------------
 -- SavedVariables + defaults
 -- ---------------------------------------------------------------------
-NS.SCHEMA_VERSION = 2
+NS.SCHEMA_VERSION = 3
 
 NS.defaults = {
 	enabled = true,
@@ -344,7 +344,6 @@ NS.defaults = {
 	interruptPosition  = "right",
 	trinketPosition    = "above",
 	defensivePosition  = "left",
-	queuePosition      = "below",
 
 	-- Per-spec advanced settings live under specSettings[<classID>-<specID>].
 	-- This is the foundation for Moving Override now and defensives/range lists
@@ -381,17 +380,21 @@ NS.defaults = {
 
 	checkVisibleButton = true, -- affects GetNextCastSpell on some setups
 
-	-- Rotation queue: preview upcoming Assisted Combat rotation spells below the
-	-- main suggestion (from C_AssistedCombat.GetRotationSpells, skipping the current
-	-- next-cast pick). Matches Blizzard's rotation list order (AssistedCombatManager).
-	-- Default ON so new users see the feature; disable in Rotation settings if unwanted.
-	queueEnabled = true,
-	queueCount = 3,
-	queueSize = 34,
+	-- Queue bar (v3, queue-first): the display is a queue of upcoming Assisted
+	-- Combat spells. Icon 1 is the classic main button; icons 2+ come from
+	-- Engines/Queue.lua (rotation list, procs floated first). queueLength is the
+	-- TOTAL icon count including the main button — set 1 for the classic
+	-- single-button look. queueGrowth is the direction the trail extends.
+	queueLength = 4,
+	queueIconSize = 34,
 	queueSpacing = 4,
+	queueGrowth = "RIGHT", -- RIGHT | LEFT | UP | DOWN
 	queueCombatOnly = false,
-	queueAlignment = "left",
-	queueLayoutDirection = "horizontal",
+	-- Trail icon decorations (icons 2+). All secret-safe render paths.
+	queueShowKeybinds2Plus = true,
+	queueShowCooldowns2Plus = true,
+	queueProcGlow2Plus = true,
+	queueDimUnusable2Plus = true,
 
 	-- Personal defensives: per-spec spell list (Advanced) shown as icons on the left.
 	-- Glow when ready + health gate passes (secret health in combat = fail open).
@@ -424,7 +427,7 @@ NS.defaults = {
 	updateRateOOC = 0.25, -- slower polling out of combat to cut idle CPU
 
 	-- SavedVariables schema; bump NS.SCHEMA_VERSION when adding migrations.
-	schemaVersion = 2,
+	schemaVersion = 3,
 
 	-- Range / usability coloring of the suggestion button (tullaRange-style).
 	-- Each color is { r, g, b }; the suggestion icon is desaturated for the

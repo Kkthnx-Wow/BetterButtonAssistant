@@ -51,10 +51,12 @@ Engines\Queue.lua
 Engines\Cooldowns.lua
 
 # UI — shared widget factory (icon skin, proc glow, flash, companion icons),
-# companion layout registry, movable anchor + visibility rules.
+# companion layout registry, movable anchor + visibility rules, and the
+# queue bar (the primary display: main button = icon 1, rotation trail 2+).
 UI\Widgets.lua
 UI\Companions.lua
 UI\Anchor.lua
+UI\QueueBar.lua
 
 # Modules — self-contained companion features. Each owns its frames, events,
 # layout hooks, and Companions-registry registrations.
@@ -65,6 +67,7 @@ Modules\Trinkets.lua
 Modules\Defensives.lua
 Modules\GapClosers.lua
 
-# Settings panel, then the (shrinking) main file: frames, companions, events.
+# Settings panel, then the boot file (SavedVariables init, always-on events,
+# master tick). Init.lua is last so every module has already registered.
 Config.lua
-BetterButtonAssistant.lua
+Core\Init.lua

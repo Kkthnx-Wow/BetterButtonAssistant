@@ -986,7 +986,8 @@ function NS.RegisterSettings()
 	local rotationSubcat = Settings.RegisterVerticalLayoutSubcategory(category, "Rotation")
 
 	AddCheckbox(rotationSubcat, "checkVisibleButton", "Check Visible Buttons", true, "Only suggest spells that are currently visible on your action bars.")
-	AddCheckbox(rotationSubcat, "queueEnabled", "Rotation Queue Preview", true, "Show upcoming Assisted Combat rotation spells below the main suggestion (from Blizzard's rotation list, in order after the current pick).", function()
+	-- Queue bar (queue-first display). A shared refresh: relayout + re-render.
+	local function cbQueue()
 		if NS.InvalidateCompanionLayout then
 			NS.InvalidateCompanionLayout()
 		end
@@ -996,60 +997,23 @@ function NS.RegisterSettings()
 		if NS.UpdateNow then
 			NS.UpdateNow()
 		end
-	end)
-	AddSlider(rotationSubcat, "queueCount", "Queue Spell Count", 3, 1, 5, 1, "How many upcoming rotation spells to preview below the button.", function()
-		if NS.UpdateNow then
-			NS.UpdateNow()
-		end
-	end, fmtNum)
-	AddSlider(rotationSubcat, "queueSize", "Queue Icon Size", 34, 16, 60, 2, "Size of each queue preview icon.", function()
-		if NS.LayoutCompanions then
-			NS.LayoutCompanions()
-		end
-	end, fmtPx)
-	AddSlider(rotationSubcat, "queueSpacing", "Queue Icon Spacing", 4, 0, 20, 1, "Gap between queue preview icons.", function()
-		if NS.UpdateNow then
-			NS.UpdateNow()
-		end
-	end, fmtPx)
-	AddCheckbox(rotationSubcat, "queueCombatOnly", "Queue: Combat Only", false, "Only show the rotation queue while you're in combat.", function()
-		if NS.InvalidateCompanionLayout then
-			NS.InvalidateCompanionLayout()
-		end
-		if NS.LayoutCompanions then
-			NS.LayoutCompanions()
-		end
-		if NS.UpdateQueue then
-			NS.UpdateQueue()
-		end
-		if NS.UpdateNow then
-			NS.UpdateNow()
-		end
-	end)
-	AddDropdown(rotationSubcat, "queueAlignment", "Queue Alignment", "left", function()
+	end
+	AddSlider(rotationSubcat, "queueLength", "Queue Length", 4, 1, 8, 1, "Total icons in the queue, including the main button. 1 = the classic single-button look; higher values preview the upcoming rotation (procs float to the front).", cbQueue, fmtNum)
+	AddSlider(rotationSubcat, "queueIconSize", "Queue Icon Size", 34, 16, 60, 2, "Size of each upcoming-spell icon (the main button keeps its own Button Size).", cbQueue, fmtPx)
+	AddSlider(rotationSubcat, "queueSpacing", "Queue Icon Spacing", 4, 0, 20, 1, "Gap between queue icons.", cbQueue, fmtPx)
+	AddDropdown(rotationSubcat, "queueGrowth", "Queue Growth", "RIGHT", function()
 		local c = Settings.CreateControlTextContainer()
-		c:Add("left", "Left-Aligned")
-		c:Add("center", "Centered")
+		c:Add("RIGHT", "Right (default)")
+		c:Add("LEFT", "Left")
+		c:Add("UP", "Up")
+		c:Add("DOWN", "Down")
 		return c:GetData()
-	end, "Align the upcoming rotation queue to the left edge of the main button, or center it underneath.", cbLayout)
-	AddDropdown(rotationSubcat, "queueLayoutDirection", "Queue Layout Direction", "horizontal", function()
-		local c = Settings.CreateControlTextContainer()
-		c:Add("horizontal", "Horizontal")
-		c:Add("vertical", "Vertical")
-		return c:GetData()
-	end, "Stack the upcoming rotation queue horizontally or vertically.", cbLayout)
-	AddDropdown(rotationSubcat, "queuePosition", "Queue Position", "below", function()
-		local c = Settings.CreateControlTextContainer()
-		c:Add("below",  "Below (default)")
-		c:Add("above",  "Above")
-		c:Add("right",  "Right")
-		c:Add("left",   "Left")
-		return c:GetData()
-	end, "Which side of the main button the rotation queue appears on. Works alongside Queue Layout Direction.", function()
-		if NS.InvalidateCompanionLayout then NS.InvalidateCompanionLayout() end
-		if NS.LayoutCompanions then NS.LayoutCompanions() end
-		if NS.UpdateNow then NS.UpdateNow() end
-	end)
+	end, "The direction the upcoming-spell icons grow out of the main button.", cbQueue)
+	AddCheckbox(rotationSubcat, "queueCombatOnly", "Queue: Combat Only", false, "Only show the upcoming-spell icons while you're in combat (the main button follows its own visibility rules).", cbQueue)
+	AddCheckbox(rotationSubcat, "queueShowKeybinds2Plus", "Queue Keybinds", true, "Show keybind text on the upcoming-spell icons.", cbQueue)
+	AddCheckbox(rotationSubcat, "queueShowCooldowns2Plus", "Queue Cooldowns", true, "Show the secret-safe cooldown swipe on the upcoming-spell icons (confirmed on-cooldown icons are dimmed).", cbQueue)
+	AddCheckbox(rotationSubcat, "queueProcGlow2Plus", "Queue Proc Glow", true, "Glow upcoming-spell icons whose spell currently has an active proc.", cbQueue)
+	AddCheckbox(rotationSubcat, "queueDimUnusable2Plus", "Queue Dim Unusable", true, "Desaturate upcoming-spell icons that are confirmed unusable or out of resources (only applies when Range & Usability Coloring is off).", cbQueue)
 	AddCheckbox(rotationSubcat, "resourcePooling", "Resource Pooling Tint", false, "Tint the suggestion while you're below the pooling threshold for the resource it spends (energy, focus, rage, runic power, fury, ...). Tells you to bank a little more before spending. Mana is excluded.", cbNow)
 	AddSlider(rotationSubcat, "resourcePoolThreshold", "Pooling Threshold", 40, 0, 100, 5, "The button is tinted while the spent resource is below this percent of its maximum.", cbNow, fmtPctRaw)
 

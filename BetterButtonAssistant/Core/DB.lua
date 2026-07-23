@@ -94,13 +94,45 @@ function NS.GetSpecConfig(specKey)
 end
 
 -- Run before NS.CopyDefaults on load. Bump NS.SCHEMA_VERSION when adding steps.
+-- Steps are idempotent and never delete keys they don't understand (protects
+-- users who downgrade).
 function NS.MigrateDatabase(db)
 	if not db then
 		return
 	end
 	local version = db.schemaVersion or 1
 	if version < 2 then
-		-- v1 -> v2: formal schemaVersion field (inline onlyInCombat migration stays in main).
+		-- v1 -> v2: formal schemaVersion field (inline onlyInCombat migration stays in Init).
 		db.schemaVersion = 2
+	end
+	if version < 3 then
+		-- v2 -> v3: the queue PREVIEW becomes the queue-first display.
+		--   queueEnabled + queueCount -> queueLength (total icons incl. the main
+		--   button; 1 = classic single-button look)
+		if db.queueEnabled ~= nil then
+			if db.queueEnabled then
+				db.queueLength = (NS.tonumber(db.queueCount) or 3) + 1
+			else
+				db.queueLength = 1
+			end
+			db.queueEnabled = nil
+		end
+		db.queueCount = nil
+		--   queueSize -> queueIconSize
+		if db.queueSize ~= nil then
+			db.queueIconSize = db.queueSize
+			db.queueSize = nil
+		end
+		--   queuePosition (+ direction/alignment, both dropped) -> queueGrowth:
+		--   the trail is now always a straight chain out of the main button.
+		local pos = db.queuePosition
+		if pos ~= nil then
+			local map = { right = "RIGHT", left = "LEFT", above = "UP", below = "DOWN" }
+			db.queueGrowth = map[pos] or "RIGHT"
+			db.queuePosition = nil
+		end
+		db.queueAlignment = nil
+		db.queueLayoutDirection = nil
+		db.schemaVersion = 3
 	end
 end
