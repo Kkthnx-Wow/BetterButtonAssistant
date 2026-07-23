@@ -50,8 +50,11 @@ Data\Range.lua
 Engines\Queue.lua
 Engines\Cooldowns.lua
 
-# UI — shared widget factory (icon skin, proc glow, flash, companion icons).
+# UI — shared widget factory (icon skin, proc glow, flash, companion icons),
+# companion layout registry, movable anchor + visibility rules.
 UI\Widgets.lua
+UI\Companions.lua
+UI\Anchor.lua
 
 # Settings panel, then the (shrinking) main file: frames, companions, events.
 Config.lua

@@ -25,11 +25,6 @@ local GetTime = NS.GetTime
 -- guide so the per-tick update never does a global hash lookup for them).
 local UnitExists = NS.UnitExists
 local UnitCanAttack = NS.UnitCanAttack
-local IsMounted = NS.IsMounted
-local GetShapeshiftFormID = NS.GetShapeshiftFormID
-local UnitPower = NS.UnitPower
-local UnitPowerMax = NS.UnitPowerMax
-local C_Spell_GetSpellPowerCost = NS.C_Spell_GetSpellPowerCost
 
 -- Interrupt indicator + nameplate counter helpers (player-owned / public data).
 local C_SpellBook_IsSpellInSpellBook = NS.C_SpellBook_IsSpellInSpellBook
@@ -49,13 +44,6 @@ local GetItemSpell = NS.GetItemSpell
 local GetInventoryItemID = NS.GetInventoryItemID
 local GetInventoryItemTexture = NS.GetInventoryItemTexture
 
--- Druid Travel Form reads as "mounted" for hide purposes. Since patch 7.0.3 the old
--- Aquatic / Flight / Swift Flight forms were merged into one Travel Form that changes
--- by location, so GetShapeshiftFormID reports a DIFFERENT constant depending on where
--- the druid is: land stag = 3, aquatic seal = 4, swift flight = 27, flight bird = 29.
--- All four must be covered or a flying/swimming druid in Travel Form never gets hidden.
--- (Verified against Wowpedia API_GetShapeshiftFormID + Travel Form 7.0.3 merge notes.)
-local TRAVEL_FORM_IDS = { [3] = true, [4] = true, [27] = true, [29] = true }
 
 -- Companion widgets, created lazily the first time their feature is enabled.
 local interruptFrame
@@ -72,35 +60,16 @@ local queueFrames
 local defensiveFrames
 local gapCloserFrames
 local gapCloserHideAfter = 0 -- hide-debounce deadline; smooths melee-boundary jitter
-local sideUsed
 local DEFENSIVE_DIM = 0.55
-local ApplyActionState
 local math_floor = NS.math_floor
 
 local lastCounterText
 local lastRangeText
 local lastRangeColor
-local lastCompanionLayoutSig
 local string_format = string.format
 
--- Secret spell IDs cannot be compared with ==; use this instead of `a ~= b` on hot paths.
-local function SpellIDChanged(prev, cur)
-	if prev == nil and cur == nil then
-		return false
-	end
-	if prev == nil or cur == nil then
-		return true
-	end
-	if issecretvalue then
-		if issecretvalue(prev) or issecretvalue(cur) then
-			if issecretvalue(prev) and issecretvalue(cur) then
-				return false
-			end
-			return true
-		end
-	end
-	return prev ~= cur
-end
+-- Secret spell IDs cannot be compared with ==; lives in Core/Compat.lua.
+local SpellIDChanged = NS.SpellIDChanged
 
 -- Range readout display bounds. In retail nothing combat-relevant reaches past ~40yd
 -- (the standard ability-range ceiling), so anything beyond is clamped to "40+ yd"
@@ -108,101 +77,12 @@ end
 local RANGE_READOUT_CAP = 40
 
 -- ---------------------------------------------------------------------
--- UI  (MODULE: UI — candidate for Modules/UI.lua)
+-- Anchor frame lives in UI/Anchor.lua (drag, tooltip, visibility).
 -- ---------------------------------------------------------------------
 -- The event frame lives in Core/Events.lua; alias it for the many call sites here.
 local addonFrame = NS.addonFrame
-local frame = NS.CreateFrame("Frame", "BetterAssistantFrame", NS.UIParent, "BackdropTemplate")
-NS.frame = frame
-
-frame:SetPoint("CENTER", NS.UIParent, "CENTER", 0, -120)
-frame:SetMovable(true)
-frame:EnableMouse(true)
-frame:RegisterForDrag("LeftButton")
-frame:SetClampedToScreen(true)
-
-frame:SetScript("OnDragStart", function(self)
-	if NS.db.locked then
-		return
-	end
-	if NS.InCombatLockdown and NS.InCombatLockdown() then
-		return
-	end
-	self:StartMoving()
-end)
-
-frame:SetScript("OnDragStop", function(self)
-	self:StopMovingOrSizing()
-	-- Persist position so it survives reloads. Save only point + x + y (dropping the
-	-- relativePoint) and restore with the point as BOTH the anchor and the relative
-	-- point against UIParent. GetPoint() after StartMoving can hand back a relativePoint
-	-- and relativeTo that don't round-trip when fed straight back into SetPoint, so the
-	-- old 5-arg save/restore drifted or didn't stick. This point-to-same-point-on-
-	-- UIParent form always round-trips. (Mirrors JustAC's SavePosition.)
-	local point, _, _, x, y = self:GetPoint()
-	if point then
-		NS.db.framePoint = point
-		NS.db.frameX = x
-		NS.db.frameY = y
-
-		-- LibEditMode is bundled, so on reload the position is restored from the active
-		-- LEM layout table (NS.db.layouts[layoutName]), NOT from framePoint. A plain drag
-		-- only wrote framePoint, so the drag was lost on reload. Mirror the drag into the
-		-- active layout too, so whichever restore path runs sees the fresh spot. Guarded:
-		-- GetActiveLayoutName is nil until the layout has loaded from the server.
-		local LEM = NS.LibEditMode
-		if LEM and LEM.GetActiveLayoutName then
-			local layoutName = LEM:GetActiveLayoutName()
-			if layoutName then
-				NS.db.layouts = NS.db.layouts or {}
-				NS.db.layouts[layoutName] = NS.db.layouts[layoutName] or {}
-				NS.db.layouts[layoutName].point = point
-				NS.db.layouts[layoutName].x = x
-				NS.db.layouts[layoutName].y = y
-			end
-		end
-	end
-end)
-
--- Hover tooltip for the current suggestion. Only fires when the frame has mouse
--- enabled (see UpdateMouseState): always while unlocked, and while locked only if
--- the tooltip option is on.
-frame:SetScript("OnEnter", function(self)
-	if not NS.db.showTooltip then
-		return
-	end
-	local b = self.button
-	if not b or not b.spellID then
-		return
-	end
-	local tip = NS.GameTooltip
-	if not tip then
-		return
-	end
-	tip:SetOwner(self, "ANCHOR_RIGHT")
-	if tip.SetSpellByID then
-		NS.pcall(tip.SetSpellByID, tip, b.spellID)
-	end
-	tip:Show()
-end)
-
-frame:SetScript("OnLeave", function()
-	if NS.GameTooltip then
-		NS.GameTooltip:Hide()
-	end
-end)
-
--- Enables/disables mouse on the frame. Unlocked => mouse on (needed to drag).
--- Locked => mouse only if the tooltip is wanted; otherwise the frame is fully
--- click-through so it never eats clicks meant for whatever sits behind it.
-function NS.UpdateMouseState()
-	local f = NS.frame
-	if not f then
-		return
-	end
-	local wantMouse = (not NS.db.locked) or NS.db.showTooltip
-	f:EnableMouse(wantMouse and true or false)
-end
+local frame = NS.frame
+local Ticker = NS.Ticker
 
 -- ---------------------------------------------------------------------
 -- Shared services (Engines/Cooldowns.lua + UI/Widgets.lua)
@@ -230,6 +110,8 @@ local CompanionSpellTooltipTitle = NS.CompanionSpellTooltipTitle
 local SetupCompanionTooltip = NS.SetupCompanionTooltip
 local BuildCompanionIcon = NS.BuildCompanionIcon
 local CreateSuggestionButton = NS.CreateSuggestionButton
+-- Range/usability/pooling tint lives in UI/Widgets.lua.
+local ApplyActionState = NS.ApplyActionState
 
 function NS.UpdateLayout()
 	local size = NS.db.buttonSize or 40
@@ -1308,7 +1190,7 @@ local function UpdateRangeReadoutAnchor()
 	rangeReadout:ClearAllPoints()
 
 	-- Use the chained below-side extent (interrupt + queue + stacks on "below").
-	local belowUsed = sideUsed.below or 0
+	local belowUsed = NS.Companions.GetSideUsed("below")
 	if belowUsed > 0 then
 		rangeReadout:SetPoint("TOP", frame, "BOTTOM", 0, -(belowUsed + 2))
 	else
@@ -1589,40 +1471,8 @@ local function UpdateTrinketFrame(f)
 	f:Show()
 end
 
--- Shared companion group stacker (trinkets, defensives).
--- Positions a list of companion frames as a centered stack on any side of the main
--- button. Multiple groups on the same side are chained outward via AllocateSide
--- (interrupt → trinkets/defensives → queue) so nothing overlaps.
---
--- Vertical stack (left / right) — centered on the button's Y midpoint.
--- Horizontal row (above / below) — centered on the button's X midpoint.
-sideUsed = { left = 0, right = 0, above = 0, below = 0 }
-
-local function ResetSideLayout()
-	sideUsed.left = 0
-	sideUsed.right = 0
-	sideUsed.above = 0
-	sideUsed.below = 0
-end
-
-local function CompanionBaseGap()
-	local size = (NS.db and NS.db.buttonSize) or 40
-	local spacing = NS.db and NS.db.interruptSpacing
-	if spacing == nil then
-		spacing = math.max(2, size * 0.1)
-	end
-	return spacing
-end
-
--- Returns the near-edge offset (px from the button) for a group occupying `extent`
--- on that axis, and advances the side counter so the next group chains outward.
-local function AllocateSide(side, extent)
-	local gap = CompanionBaseGap()
-	local used = sideUsed[side] or 0
-	local start = used == 0 and gap or (used + gap)
-	sideUsed[side] = start + extent
-	return start
-end
+-- Side allocation / stacking lives in UI/Companions.lua.
+local AllocateSide = NS.Companions.AllocateSide
 
 local function AnchorInterruptFrame()
 	if not interruptFrame or not NS.db or not CompanionSlotNeedsInterruptChrome() or not frame then
@@ -1651,173 +1501,7 @@ local function AnchorInterruptFrame()
 	end
 end
 
-local function PositionCompanionGroup(items, position)
-	if #items == 0 then return end
-	local btnSize = (NS.db and NS.db.buttonSize) or 40
-
-	if position == "left" or position == "right" then
-		local totalH = 0
-		local colW = 0
-		for i = 1, #items do
-			totalH = totalH + items[i].size
-			if i > 1 then totalH = totalH + items[i].gap end
-			if items[i].size > colW then colW = items[i].size end
-		end
-		local off = AllocateSide(position, colW)
-		local y = totalH / 2 - btnSize / 2
-		for i = 1, #items do
-			items[i].f:ClearAllPoints()
-			if position == "left" then
-				items[i].f:SetPoint("TOPRIGHT", frame, "TOPLEFT", -off, y)
-			else
-				items[i].f:SetPoint("TOPLEFT", frame, "TOPRIGHT", off, y)
-			end
-			local nextGap = (i < #items) and items[i + 1].gap or 0
-			y = y - items[i].size - nextGap
-		end
-
-	else
-		local totalW = 0
-		local rowH = 0
-		for i = 1, #items do
-			totalW = totalW + items[i].size
-			if i > 1 then totalW = totalW + items[i].gap end
-			if items[i].size > rowH then rowH = items[i].size end
-		end
-		local off = AllocateSide(position, rowH)
-		local x = (btnSize - totalW) / 2
-		for i = 1, #items do
-			items[i].f:ClearAllPoints()
-			if position == "above" then
-				items[i].f:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", x, off)
-			else
-				items[i].f:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", x, -off)
-			end
-			local nextGap = (i < #items) and items[i + 1].gap or 0
-			x = x + items[i].size + nextGap
-		end
-	end
-end
-
--- Positions the stackable companion frames (trinkets, defensives, gap closer).
--- Each group has its own position preset; groups landing on the SAME side merge into
--- one centered stack in collect order (trinkets → defensives → gap closer), so any
--- combination of shared/independent sides just works.
-local STACK_SIDES = { "left", "right", "above", "below" }
-local function ReanchorLeftStack()
-	if not frame or not NS.db then return end
-
-	local buckets = { left = {}, right = {}, above = {}, below = {} }
-	local function collect(frames, enabled, size, gap, pos)
-		if not frames or not enabled then return end
-		local bucket = buckets[pos] or buckets.left
-		for i = 1, #frames do
-			if frames[i]:IsShown() then
-				bucket[#bucket + 1] = { f = frames[i], size = size, gap = gap }
-			end
-		end
-	end
-
-	collect(trinketFrames, NS.db.trinketEnabled, NS.db.trinketSize or 36, NS.db.trinketSpacing or 6, NS.db.trinketPosition or "above")
-	collect(defensiveFrames, NS.db.defensivesEnabled, NS.db.defensiveSize or 32, NS.db.defensiveSpacing or 4, NS.db.defensivePosition or "left")
-	collect(gapCloserFrames, NS.db.gapCloserEnabled, NS.db.gapCloserSize or 36, NS.db.gapCloserSpacing or 4, NS.db.gapCloserPosition or "above")
-
-	for i = 1, #STACK_SIDES do
-		local side = STACK_SIDES[i]
-		if #buckets[side] > 0 then
-			PositionCompanionGroup(buckets[side], side)
-		end
-	end
-end
-
-function NS.InvalidateCompanionLayout()
-	lastCompanionLayoutSig = nil
-end
-
 local ReanchorQueue
-
-local function ComputeCompanionLayoutSig()
-	if not frame or not NS.db then
-		return ""
-	end
-	local qv, tv, dv, gv = 0, 0, 0, 0
-	if queueFrames and NS.db.queueEnabled then
-		for i = 1, #queueFrames do
-			if queueFrames[i]:IsShown() then
-				qv = qv + 1
-			end
-		end
-	end
-	if trinketFrames and NS.db.trinketEnabled then
-		for i = 1, #trinketFrames do
-			if trinketFrames[i]:IsShown() then
-				tv = tv + 1
-			end
-		end
-	end
-	if defensiveFrames and NS.db.defensivesEnabled then
-		for i = 1, #defensiveFrames do
-			if defensiveFrames[i]:IsShown() then
-				dv = dv + 1
-			end
-		end
-	end
-	if gapCloserFrames and NS.db.gapCloserEnabled then
-		for i = 1, #gapCloserFrames do
-			if gapCloserFrames[i]:IsShown() then
-				gv = gv + 1
-			end
-		end
-	end
-	-- queueAlignment / queueLayoutDirection / every *Position are STRINGS — they need %s.
-	-- (queueAlignment rode a %d before, which errors in stock Lua 5.1 and, where the
-	-- runtime tolerates it, made "left"/"right" hash the same so flipping alignment never
-	-- forced a relayout.) Count the %s vs %d against the arg list before touching this.
-	return string_format(
-		"%d:%d:%s:%d:%d:%d:%d:%d:%s:%s:%s:%s:%s:%s:%d:%d:%d:%d:%d:%d:%d",
-		NS.db.interruptEnabled and 1 or 0,
-		NS.db.sootheEnabled and 1 or 0,
-		NS.db.interruptPosition or "right",
-		NS.db.buttonSize or 80,
-		tv,
-		dv,
-		gv,
-		qv,
-		NS.db.trinketPosition or "above",
-		NS.db.defensivePosition or "left",
-		NS.db.gapCloserPosition or "above",
-		NS.db.queuePosition or "below",
-		NS.db.queueLayoutDirection or "horizontal",
-		NS.db.queueAlignment or "left",
-		NS.db.queueSize or 34,
-		NS.db.queueSpacing or 4,
-		NS.db.trinketSize or 36,
-		NS.db.trinketSpacing or 4,
-		NS.db.defensiveSize or 32,
-		NS.db.defensiveSpacing or 4,
-		NS.db.gapCloserSize or 36
-	)
-end
-
-function NS.RelayoutCompanionAnchors()
-	if not frame then
-		return
-	end
-	ResetSideLayout()
-	AnchorInterruptFrame()
-	ReanchorLeftStack()
-	ReanchorQueue()
-	UpdateRangeReadoutAnchor()
-end
-
-function NS.RelayoutCompanionAnchorsIfNeeded()
-	local sig = ComputeCompanionLayoutSig()
-	if sig == lastCompanionLayoutSig then
-		return
-	end
-	lastCompanionLayoutSig = sig
-	NS.RelayoutCompanionAnchors()
-end
 
 -- Sizing pass (settings/layout only, not per tick) so the trinket-size slider and
 -- border toggle take effect; then reanchor.
@@ -1836,7 +1520,7 @@ function NS.LayoutTrinkets()
 			f:SetFrameStrata(NS.db.strata)
 		end
 	end
-	lastCompanionLayoutSig = nil
+	NS.InvalidateCompanionLayout()
 end
 
 function NS.UpdateTrinkets()
@@ -2039,6 +1723,60 @@ function ReanchorQueue()
 	end
 end
 
+-- Companion layout registration (UI/Companions.lua). Order matters: the
+-- interrupt slot anchors first, stacked groups merge per side in this order
+-- (trinkets → defensives → gap closer), then the queue and range readout
+-- chain outward last. Each registration moves out with its feature module.
+NS.Companions.RegisterPrimary(AnchorInterruptFrame)
+NS.Companions.RegisterGroup({
+	frames = function() return trinketFrames end,
+	enabled = function() return NS.db.trinketEnabled end,
+	size = function() return NS.db.trinketSize or 36 end,
+	gap = function() return NS.db.trinketSpacing or 6 end,
+	position = function() return NS.db.trinketPosition or "above" end,
+})
+NS.Companions.RegisterGroup({
+	frames = function() return defensiveFrames end,
+	enabled = function() return NS.db.defensivesEnabled end,
+	size = function() return NS.db.defensiveSize or 32 end,
+	gap = function() return NS.db.defensiveSpacing or 4 end,
+	position = function() return NS.db.defensivePosition or "left" end,
+})
+NS.Companions.RegisterGroup({
+	frames = function() return gapCloserFrames end,
+	enabled = function() return NS.db.gapCloserEnabled end,
+	size = function() return NS.db.gapCloserSize or 36 end,
+	gap = function() return NS.db.gapCloserSpacing or 4 end,
+	position = function() return NS.db.gapCloserPosition or "above" end,
+})
+NS.Companions.RegisterPost(ReanchorQueue)
+NS.Companions.RegisterPost(UpdateRangeReadoutAnchor)
+NS.Companions.RegisterSig(function()
+	if not NS.db then
+		return ""
+	end
+	local qv = 0
+	if queueFrames and NS.db.queueEnabled then
+		for i = 1, #queueFrames do
+			if queueFrames[i]:IsShown() then
+				qv = qv + 1
+			end
+		end
+	end
+	return string_format(
+		"%d:%d:%s:%d:%s:%s:%s:%d:%d",
+		NS.db.interruptEnabled and 1 or 0,
+		NS.db.sootheEnabled and 1 or 0,
+		NS.db.interruptPosition or "right",
+		qv,
+		NS.db.queuePosition or "below",
+		NS.db.queueLayoutDirection or "horizontal",
+		NS.db.queueAlignment or "left",
+		NS.db.queueSize or 34,
+		NS.db.queueSpacing or 4
+	)
+end)
+
 function NS.LayoutQueue()
 	if not queueFrames then
 		return
@@ -2054,7 +1792,7 @@ function NS.LayoutQueue()
 			f:SetFrameStrata(NS.db.strata)
 		end
 	end
-	lastCompanionLayoutSig = nil
+	NS.InvalidateCompanionLayout()
 end
 
 function NS.UpdateQueue(primarySpellID)
@@ -2184,7 +1922,7 @@ function NS.LayoutDefensives()
 			f:SetFrameStrata(NS.db.strata)
 		end
 	end
-	lastCompanionLayoutSig = nil
+	NS.InvalidateCompanionLayout()
 end
 
 function NS.UpdateDefensives()
@@ -2405,7 +2143,7 @@ function NS.LayoutGapClosers()
 			f:SetFrameStrata(NS.db.strata)
 		end
 	end
-	lastCompanionLayoutSig = nil
+	NS.InvalidateCompanionLayout()
 end
 
 function NS.UpdateGapClosers()
@@ -2546,227 +2284,7 @@ function NS.LayoutCompanions()
 	NS.RelayoutCompanionAnchors()
 end
 
--- Polling rate for the current combat state: the fast rate in combat, a slower
--- rate out of combat to cut idle CPU. Floored at 0.05s.
--- Ticker start/stop lives in Core/Ticker.lua (NS.Ticker.Start / .Stop).
-local Ticker = NS.Ticker
-
--- True while mounted, or in a druid travel/flight form (treated as mounted travel
--- for the hide-when-mounted option). All inputs are the player's own state.
-local function IsEffectivelyMounted()
-	if IsMounted and IsMounted() then
-		return true
-	end
-	if GetShapeshiftFormID then
-		local form = GetShapeshiftFormID()
-		if form and TRAVEL_FORM_IDS[form] then
-			return true
-		end
-	end
-	return false
-end
-
-function NS.UpdateVisibility()
-	local f = NS.frame
-	if not f then
-		return
-	end
-
-	local function HideFrame()
-		f:Hide()
-		Ticker.Stop()
-		if NS.UpdateCooldownEventRegistration then
-			NS.UpdateCooldownEventRegistration()
-		end
-	end
-
-	if not NS.db.enabled then
-		HideFrame()
-		return
-	end
-
-	local inCombat = NS.UnitAffectingCombat("player")
-	local inVehicle = NS.UnitInVehicle("player")
-
-	-- Ignore visibility conditions when unlocked so the user can see and place the button.
-	if NS.db.locked then
-		-- Hide in Vehicle check
-		if inVehicle and NS.db.hideInVehicle then
-			HideFrame()
-			return
-		end
-
-		-- Hide while mounted (druid Travel/Flight Form counts as mounted travel).
-		if NS.db.hideWhenMounted and IsEffectivelyMounted() then
-			HideFrame()
-			return
-		end
-
-		-- showWhen visibility condition.
-		local showWhen = NS.db.showWhen or "Always"
-		if showWhen == "InCombat" then
-			if not inCombat then
-				HideFrame()
-				return
-			end
-		elseif showWhen == "HasTarget" then
-			if not UnitExists("target") then
-				HideFrame()
-				return
-			end
-		elseif showWhen == "TargetInCombat" then
-			if not (UnitExists("target") and NS.UnitAffectingCombat("target")) then
-				HideFrame()
-				return
-			end
-		end
-	end
-
-	-- Apply Alpha (force 1.0 when unlocked so it's clearly visible)
-	local targetAlpha = 1.0
-	if NS.db.locked then
-		targetAlpha = inCombat and NS.db.alphaCombat or NS.db.alphaOOC
-	end
-	f:SetAlpha(targetAlpha)
-
-	-- If we passed checks, show it (UpdateNow will determine if there's a spell to create/show sub-elements)
-	f:Show()
-
-	-- Check for availability to start/stop ticker
-	if not NS.db.locked or NS.IsAssistedCombatAvailable() then
-		Ticker.Start()
-	else
-		Ticker.Stop()
-	end
-	if NS.UpdateCooldownEventRegistration then
-		NS.UpdateCooldownEventRegistration()
-	end
-end
-
--- Maps the tullaRange-style state string to the configurable color in the DB.
-local STATE_COLOR_KEY = {
-	normal = "colorNormal",
-	oor = "colorOOR",
-	oom = "colorOOM",
-	unusable = "colorUnusable",
-}
-
--- Mana is excluded from pooling: "wait until X% mana before casting" is the wrong
--- mental model for healers/casters, whereas builder/spender pools (energy, focus,
--- rage, runic power, fury, maelstrom, ...) are exactly what pooling is about.
-local POOL_EXCLUDED_POWER = (Enum and Enum.PowerType and Enum.PowerType.Mana) or 0
-
--- Returns the numeric power type a spell pools on (its main spendable resource),
--- or false when it spends nothing poolable. Memoized per spell ID; the cache is
--- wiped alongside the other spell caches on bar/spec/form changes.
-local function GetPooledPowerType(spellID)
-	if issecretvalue and issecretvalue(spellID) then
-		return false
-	end
-
-	local cached = NS.PoolPowerCache[spellID]
-	if cached ~= nil then
-		return cached
-	end
-
-	local result = false
-	if C_Spell_GetSpellPowerCost then
-		local costs = C_Spell_GetSpellPowerCost(spellID)
-		if type(costs) == "table" then
-			for i = 1, #costs do
-				local entry = costs[i]
-				local ptype = entry and entry.type
-				local cost = entry and entry.cost
-				-- Midnight: power cost fields can be secret in combat — never compare.
-				if ptype and not (issecretvalue and issecretvalue(ptype))
-					and ptype >= 0 and ptype ~= POOL_EXCLUDED_POWER
-					and cost and not (issecretvalue and issecretvalue(cost)) and cost > 0 then
-					result = ptype
-					break
-				end
-			end
-		end
-	end
-
-	NS.PoolPowerCache[spellID] = result
-	return result
-end
-
--- True when the suggested spell spends a poolable resource and the player is below
--- the configured pooling threshold (i.e. "bank a little more before spending").
-local function ShouldShowPoolingTint(spellID)
-	if issecretvalue and issecretvalue(spellID) then
-		return false
-	end
-	local ptype = GetPooledPowerType(spellID)
-	if not ptype then
-		return false
-	end
-	local max = UnitPowerMax("player", ptype)
-	local cur = UnitPower("player", ptype)
-	-- Midnight: UnitPower/UnitPowerMax can be secret numbers in combat. Doing any
-	-- arithmetic or comparison on a secret taints us, so detect-and-skip up front
-	-- (treat as "no info" → no pooling tint) rather than branching on the value.
-	if issecretvalue and (issecretvalue(cur) or issecretvalue(max)) then
-		return false
-	end
-	if not max or max <= 0 then
-		return false
-	end
-	local pct = (cur / max) * 100
-	return pct < (NS.db.resourcePoolThreshold or 40)
-end
-
--- Colors the suggestion icon/keybind by range & usability (tullaRange behavior).
-ApplyActionState = function(b, spellID)
-	-- Coloring disabled: still honor pooling tint if it's on, otherwise reset.
-	if not NS.db.rangeColoring then
-		if NS.db.resourcePooling and ShouldShowPoolingTint(spellID) then
-			local pool = NS.db.colorPool
-			b.icon:SetVertexColor(pool[1], pool[2], pool[3])
-		else
-			b.icon:SetVertexColor(1, 1, 1)
-		end
-		b.icon:SetDesaturated(false)
-		if b.hotkey then
-			b.hotkey:SetVertexColor(1, 1, 1)
-		end
-		return
-	end
-
-	-- Check range against the current target (matching the range readout). With no
-	-- target IsSpellInRange returns nil ("no info"), so this is a no-op out of combat
-	-- / untargeted and only tints red/desaturates when the target is genuinely OOR.
-	local state, _, _, outOfRange = NS.GetActionState(spellID, "target")
-
-	-- Pooling tint takes precedence over the plain "castable" color: when the spell
-	-- is otherwise ready but you're below the pooling threshold, say "wait".
-	if state == "normal" and NS.db.resourcePooling and ShouldShowPoolingTint(spellID) then
-		local pool = NS.db.colorPool
-		b.icon:SetVertexColor(pool[1], pool[2], pool[3])
-		b.icon:SetDesaturated(false)
-		if b.hotkey then
-			b.hotkey:SetVertexColor(1, 1, 1)
-		end
-		return
-	end
-
-	local color = NS.db[STATE_COLOR_KEY[state] or "colorNormal"]
-	if color then
-		b.icon:SetVertexColor(color[1], color[2], color[3])
-	end
-	-- Desaturate for out-of-range / out-of-power, matching tullaRange defaults.
-	b.icon:SetDesaturated(state == "oor" or state == "oom")
-
-	if b.hotkey then
-		if outOfRange then
-			local oor = NS.db.colorOOR
-			b.hotkey:SetVertexColor(oor[1], oor[2], oor[3])
-		else
-			b.hotkey:SetVertexColor(1, 1, 1)
-		end
-	end
-end
+-- Visibility rules live in UI/Anchor.lua (NS.UpdateVisibility).
 
 local function UpdateButton(b, spellID)
 	if not spellID then

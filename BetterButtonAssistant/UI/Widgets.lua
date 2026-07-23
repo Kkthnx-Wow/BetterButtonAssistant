@@ -633,6 +633,139 @@ function NS.BuildCompanionIcon(parent, size)
 end
 
 -- ---------------------------------------------------------------------
+-- Range / usability / pooling tint (tullaRange behavior)
+-- ---------------------------------------------------------------------
+
+local UnitPower = NS.UnitPower
+local UnitPowerMax = NS.UnitPowerMax
+local C_Spell_GetSpellPowerCost = NS.C_Spell_GetSpellPowerCost
+
+-- Maps the tullaRange-style state string to the configurable color in the DB.
+local STATE_COLOR_KEY = {
+	normal = "colorNormal",
+	oor = "colorOOR",
+	oom = "colorOOM",
+	unusable = "colorUnusable",
+}
+
+-- Mana is excluded from pooling: "wait until X% mana before casting" is the wrong
+-- mental model for healers/casters, whereas builder/spender pools (energy, focus,
+-- rage, runic power, fury, maelstrom, ...) are exactly what pooling is about.
+local POOL_EXCLUDED_POWER = (Enum and Enum.PowerType and Enum.PowerType.Mana) or 0
+
+-- Returns the numeric power type a spell pools on (its main spendable resource),
+-- or false when it spends nothing poolable. Memoized per spell ID; the cache is
+-- wiped alongside the other spell caches on bar/spec/form changes.
+local function GetPooledPowerType(spellID)
+	if issecretvalue and issecretvalue(spellID) then
+		return false
+	end
+
+	local cached = NS.PoolPowerCache[spellID]
+	if cached ~= nil then
+		return cached
+	end
+
+	local result = false
+	if C_Spell_GetSpellPowerCost then
+		local costs = C_Spell_GetSpellPowerCost(spellID)
+		if type(costs) == "table" then
+			for i = 1, #costs do
+				local entry = costs[i]
+				local ptype = entry and entry.type
+				local cost = entry and entry.cost
+				-- Midnight: power cost fields can be secret in combat — never compare.
+				if ptype and not (issecretvalue and issecretvalue(ptype))
+					and ptype >= 0 and ptype ~= POOL_EXCLUDED_POWER
+					and cost and not (issecretvalue and issecretvalue(cost)) and cost > 0 then
+					result = ptype
+					break
+				end
+			end
+		end
+	end
+
+	NS.PoolPowerCache[spellID] = result
+	return result
+end
+
+-- True when the suggested spell spends a poolable resource and the player is below
+-- the configured pooling threshold (i.e. "bank a little more before spending").
+local function ShouldShowPoolingTint(spellID)
+	if issecretvalue and issecretvalue(spellID) then
+		return false
+	end
+	local ptype = GetPooledPowerType(spellID)
+	if not ptype then
+		return false
+	end
+	local max = UnitPowerMax("player", ptype)
+	local cur = UnitPower("player", ptype)
+	-- Midnight: UnitPower/UnitPowerMax can be secret numbers in combat. Doing any
+	-- arithmetic or comparison on a secret taints us, so detect-and-skip up front
+	-- (treat as "no info" → no pooling tint) rather than branching on the value.
+	if issecretvalue and (issecretvalue(cur) or issecretvalue(max)) then
+		return false
+	end
+	if not max or max <= 0 then
+		return false
+	end
+	local pct = (cur / max) * 100
+	return pct < (NS.db.resourcePoolThreshold or 40)
+end
+
+-- Colors the suggestion icon/keybind by range & usability (tullaRange behavior).
+function NS.ApplyActionState(b, spellID)
+	-- Coloring disabled: still honor pooling tint if it's on, otherwise reset.
+	if not NS.db.rangeColoring then
+		if NS.db.resourcePooling and ShouldShowPoolingTint(spellID) then
+			local pool = NS.db.colorPool
+			b.icon:SetVertexColor(pool[1], pool[2], pool[3])
+		else
+			b.icon:SetVertexColor(1, 1, 1)
+		end
+		b.icon:SetDesaturated(false)
+		if b.hotkey then
+			b.hotkey:SetVertexColor(1, 1, 1)
+		end
+		return
+	end
+
+	-- Check range against the current target (matching the range readout). With no
+	-- target IsSpellInRange returns nil ("no info"), so this is a no-op out of combat
+	-- / untargeted and only tints red/desaturates when the target is genuinely OOR.
+	local state, _, _, outOfRange = NS.GetActionState(spellID, "target")
+
+	-- Pooling tint takes precedence over the plain "castable" color: when the spell
+	-- is otherwise ready but you're below the pooling threshold, say "wait".
+	if state == "normal" and NS.db.resourcePooling and ShouldShowPoolingTint(spellID) then
+		local pool = NS.db.colorPool
+		b.icon:SetVertexColor(pool[1], pool[2], pool[3])
+		b.icon:SetDesaturated(false)
+		if b.hotkey then
+			b.hotkey:SetVertexColor(1, 1, 1)
+		end
+		return
+	end
+
+	local color = NS.db[STATE_COLOR_KEY[state] or "colorNormal"]
+	if color then
+		b.icon:SetVertexColor(color[1], color[2], color[3])
+	end
+	-- Desaturate for out-of-range / out-of-power, matching tullaRange defaults.
+	b.icon:SetDesaturated(state == "oor" or state == "oom")
+
+	if b.hotkey then
+		if outOfRange then
+			local oor = NS.db.colorOOR
+			b.hotkey:SetVertexColor(oor[1], oor[2], oor[3])
+		else
+			b.hotkey:SetVertexColor(1, 1, 1)
+		end
+	end
+end
+
+-- ---------------------------------------------------------------------
 -- Main suggestion button
 -- ---------------------------------------------------------------------
 

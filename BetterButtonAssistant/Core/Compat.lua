@@ -38,6 +38,25 @@ function NS.IsAssistedCombatAvailable()
 	return NS.C_AssistedCombat_GetNextCastSpell ~= nil
 end
 
+-- Secret spell IDs cannot be compared with ==; use this instead of `a ~= b` on hot paths.
+function NS.SpellIDChanged(prev, cur)
+	if prev == nil and cur == nil then
+		return false
+	end
+	if prev == nil or cur == nil then
+		return true
+	end
+	if issecretvalue then
+		if issecretvalue(prev) or issecretvalue(cur) then
+			if issecretvalue(prev) and issecretvalue(cur) then
+				return false
+			end
+			return true
+		end
+	end
+	return prev ~= cur
+end
+
 -- True when sid is a non-nil spell ID we can use (non-zero, or secret — can't compare).
 function NS.AcceptSpellID(sid)
 	if not sid then
