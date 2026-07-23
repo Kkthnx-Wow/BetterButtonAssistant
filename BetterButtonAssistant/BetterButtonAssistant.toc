@@ -46,8 +46,12 @@ Data\Keybinds.lua
 Data\SpellInfo.lua
 Data\Range.lua
 
-# Engines — Assisted Combat queue collection (data only, no frames).
+# Engines — Assisted Combat queue collection + cooldown rendering.
 Engines\Queue.lua
+Engines\Cooldowns.lua
+
+# UI — shared widget factory (icon skin, proc glow, flash, companion icons).
+UI\Widgets.lua
 
 # Settings panel, then the (shrinking) main file: frames, companions, events.
 Config.lua
