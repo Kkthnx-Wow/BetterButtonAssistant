@@ -29,8 +29,24 @@ Libs\LibCustomGlow-1.0\LibCustomGlow-1.0.lua
 Libs\LibRangeCheck-3.0\LibRangeCheck-3.0.lua
 Libs\LibEditMode\embed.xml
 
-Constants.lua
-Functions.lua
-Range.lua
+# Load order IS the dependency order. Every file attaches to the shared addon
+# namespace (NS); later files may call anything an earlier file defined.
+
+# Core — namespace bootstrap, constants/defaults, client guards, SavedVariables.
+Core\Namespace.lua
+Core\Constants.lua
+Core\Compat.lua
+Core\DB.lua
+
+# Data — pure lookups/caches with no frames: keybind database, spell/item info
+# and per-spec lists, range estimation.
+Data\Keybinds.lua
+Data\SpellInfo.lua
+Data\Range.lua
+
+# Engines — Assisted Combat queue collection (data only, no frames).
+Engines\Queue.lua
+
+# Settings panel, then the (shrinking) main file: frames, companions, events.
 Config.lua
 BetterButtonAssistant.lua
