@@ -61,6 +61,9 @@ UI\Anchor.lua
 Modules\Interrupt.lua
 Modules\Nameplates.lua
 Modules\RangeReadout.lua
+Modules\Trinkets.lua
+Modules\Defensives.lua
+Modules\GapClosers.lua
 
 # Settings panel, then the (shrinking) main file: frames, companions, events.
 Config.lua
