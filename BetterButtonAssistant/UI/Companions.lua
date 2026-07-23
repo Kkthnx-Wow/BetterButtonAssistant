@@ -43,8 +43,17 @@ function Companions.RegisterGroup(spec)
 	groups[#groups + 1] = spec
 end
 
-function Companions.RegisterPost(fn)
-	posts[#posts + 1] = fn
+-- Lower priority runs first (default 50). The range readout registers at 90 so
+-- it always anchors after the queue has consumed its side, regardless of the
+-- order the modules load in.
+function Companions.RegisterPost(fn, priority)
+	posts[#posts + 1] = { fn = fn, priority = priority or 50, order = #posts }
+	table.sort(posts, function(a, b)
+		if a.priority ~= b.priority then
+			return a.priority < b.priority
+		end
+		return a.order < b.order
+	end)
 end
 
 function Companions.RegisterSig(fn)
@@ -223,7 +232,7 @@ function NS.RelayoutCompanionAnchors()
 	end
 	ReanchorStacks()
 	for i = 1, #posts do
-		posts[i]()
+		posts[i].fn()
 	end
 end
 

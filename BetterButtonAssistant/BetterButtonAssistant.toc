@@ -56,6 +56,12 @@ UI\Widgets.lua
 UI\Companions.lua
 UI\Anchor.lua
 
+# Modules — self-contained companion features. Each owns its frames, events,
+# layout hooks, and Companions-registry registrations.
+Modules\Interrupt.lua
+Modules\Nameplates.lua
+Modules\RangeReadout.lua
+
 # Settings panel, then the (shrinking) main file: frames, companions, events.
 Config.lua
 BetterButtonAssistant.lua
