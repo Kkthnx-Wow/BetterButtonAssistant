@@ -1,0 +1,351 @@
+---
+description: Cross-addon lifecycle patterns — event handler contracts, teardown, async data load, zone triggers, Midnight UI workarounds. Applies to all Kkthnx ecosystem addons.
+alwaysApply: true
+---
+
+# WoW Addon — Shared Patterns (Ecosystem)
+
+> **Companion docs:** `wow-addon-research-hub.mdc` (API + secrets + perf), `wow-addon-reference-library.mdc` (third-party study notes).  
+> **NexEnhance engine implementations:** `$ADDONS\NexEnhance\Core\Engine.lua`, `DataLoad.lua`, `ZoneTrigger.lua`, `Functions.lua`.
+
+Patterns distilled from NexEnhance sprints and reference-addon research. Use in **any** addon; adapt names to your namespace (`ns`, `NS`, `ATW`, `K`, etc.).
+
+---
+
+## 1. Event handler contracts (read this before debugging “nil event”)
+
+Three common dispatcher shapes exist in this workspace. **They are not interchangeable.**
+
+| Dispatcher | Handler receives | Example addons |
+|------------|------------------|----------------|
+| **WoW frame** `frame:SetScript("OnEvent", fn)` | `(self, event, ...payload)` | Raw frames |
+| **Central `RegisterEvent(event, cb)`** | `(event, ...payload)` | NexEnhance `ns:RegisterEvent`, Cap20 `NS.RegisterEvent` |
+| **Module `self:RegisterEvent(event, method)`** | `(self, ...payload)` only — **no event name** | NexEnhance `ns:NewModule`, Bagforge modules |
+
+### Module handlers — event name is NOT passed
+
+```lua
+-- WRONG: shared handler branches on event (always nil / wrong payload)
+self:RegisterEvent("UI_SCALE_CHANGED", "OnScale")
+self:RegisterEvent("PLAYER_ENTERING_WORLD", "OnScale")
+function Mod:OnScale(event, ...)
+	if event == "UI_SCALE_CHANGED" then ... end  -- never true
+end
+
+-- RIGHT: one method per event, or thin wrappers
+self:RegisterEvent("UI_SCALE_CHANGED")
+function Mod:UI_SCALE_CHANGED()
+	self:RefreshScale()
+end
+```
+
+### `PLAYER_ENTERING_WORLD`
+
+Fires on **every** load screen, not login-only. Do not one-shot unregister if the module must refresh on zone/instance changes.
+
+### CLEU
+
+`COMBAT_LOG_EVENT_UNFILTERED` / `CombatLogGetCurrentEventInfo` are **removed** in Midnight. Use unit events + `C_UnitAuras` (guard aura fields only when Resources tags them).
+
+---
+
+## 2. Event registration hygiene
+
+- **Unregister when done** — one-shot init handlers should `UnregisterEvent` immediately; disabled modules must tear down.
+- **Never `RegisterAllEvents()`** in production.
+- **Unit-scoped:** `RegisterUnitEvent("UNIT_HEALTH", handler, "player", "target")` — not broad `RegisterEvent("UNIT_HEALTH")` in raids.
+- **High-frequency:** batch with `C_Timer.After(0, fn)` or a dirty-set; prefer `BAG_UPDATE_DELAYED` over raw `BAG_UPDATE` where available. Mark dirty on `BAG_UPDATE`, scan on `BAG_UPDATE_DELAYED` — see **§10** for per-slot diff and event ownership (do not double-register `BAG_NEW_ITEMS_UPDATED` for full rescans).
+- **Combat lockdown:** defer `RegisterEvent` from settings toggles with `C_Timer.After(0, …)` or `PLAYER_REGEN_ENABLED`.
+
+### Teardown pattern (NexEnhance / Bagforge-style engines)
+
+When your engine exposes tracked registration:
+
+```lua
+function Mod:RegisterModuleEvents()
+	self._eventHandles = self._eventHandles or {}
+	self:TrackEvent(self._eventHandles, "BAG_UPDATE_DELAYED")
+end
+
+function Mod:OnDisable()
+	ns:UnregisterModuleEventHandles(self._eventHandles)
+	wipe(self._eventHandles)
+end
+```
+
+**Bug to avoid:** `UnregisterEvent(event, self.METHOD)` does **not** remove a handler registered via a **wrapper** — store and pass the same handle your `RegisterEvent` returned.
+
+For addons without `TrackEvent`: keep a table of `{ frame, event, handler }` and unregister explicitly in `OnDisable`.
+
+---
+
+## 3. Lifecycle & deferred work
+
+| Pattern | When to use |
+|---------|-------------|
+| `ADDON_LOADED` (name match) → DB init | SavedVariables, defaults merge |
+| `PLAYER_LOGIN` / `PLAYER_ENTERING_WORLD` | Character data, UI build |
+| `RegisterAddOnLoadedCallback("Blizzard_*", fn)` | Hook Blizzard LOD frames (bank, auction, settings) |
+| `RegisterLoadingCompleteCallback(fn)` | Work that must wait until loading screen ends |
+| `AfterCombatCallback(fn)` | `SetCVar`, frame reparent, secure-adjacent setup |
+| `CreateZoneTrigger(zoneSet, onEnter, onLeave)` | Map-scoped features — register map events only in-zone |
+
+Initialize on events, **not** at file load (`UnitName("player")` is nil during load).
+
+---
+
+## 4. Async data load (quest / item / spell)
+
+When `C_QuestLog.GetQuestInfo` / `GetItemInfo` / `C_Spell.GetSpellInfo` return incomplete data:
+
+1. Call `C_QuestLog.RequestLoadQuestData(questID)` (or item/spell equivalent).
+2. Coalesce callbacks on a **single** `*_DATA_LOAD_RESULT` listener (one frame per addon).
+3. Fire waiting callbacks when `arg1 == id` matches.
+
+See NexEnhance `Core/DataLoad.lua` for a copy-paste-ready implementation.
+
+---
+
+## 5. Midnight UI patterns
+
+> **Full secret guide:** `wow-midnight-secret-values-guide.mdc` (Resources 12.0.7 tags).  
+> Hub §3 is a short summary. Do not invent “combat ⇒ secret” rules.
+
+### Secret helpers (once per addon)
+
+```lua
+function ns.IsSecret(v) return issecretvalue and issecretvalue(v) end
+function ns.NotSecret(v) return v == nil or not ns.IsSecret(v) end
+```
+
+**Only** guard APIs that Resources tags (`SecretReturns` / `SecretWhenX` / `ConditionalSecret`).  
+No tag → normal Lua. When tagged and you inspect: guard before arithmetic, comparison, `string.find`.
+
+### Unit identity
+
+Before `UnitIsUnit(a, b)` when identity may be restricted, check `C_Secrets.CanCompareUnitTokens(a, b)` (NexEnhance: `F.SafeUnitIsUnit`). Predicate: `SecretWhenUnitIdentityRestricted` — not “any combat.”
+
+### Cooldown / aura display
+
+- Prefer `C_DurationUtil.CreateDuration()` + `SetCooldownFromDurationObject` / `SetTimerDuration` over `expirationTime - GetTime()` when those fields are tagged.
+- Boolean visuals: `SetAlphaFromBoolean`, `EvaluateColorFromBoolean` — no `if isActive then` on Secret booleans.
+
+### 12.0.7 Slug shadow regression
+
+`SetShadowOffset(1,-1)` may not render on Slug fonts. Use plain-font helper pattern (NexEnhance: `F.CreatePlainFS` + `F.SetPlainText`) where shadow readability matters.
+
+### Tooltips & money
+
+- Guard tooltip / chat text when the payload is tagged (`SecretInChatMessagingLockdown`) or `IsSecret` is true.
+- Prefer `GameTooltip_AddMoneyLine(tooltip, copper)` for coin display. `GetMoney()` has **no** `SecretReturns` in PlayerScript docs (12.0.7) — do not treat money as secret “because combat.”
+
+### CVars
+
+If you temporarily override a CVar (e.g. `ActionButtonUseKeyDown`, `uiScale`), **restore** the previous value.
+
+---
+
+## 6. Performance quick rules
+
+- File-scope `local` aliases for globals used in hot paths.
+- Event-driven > OnUpdate; throttle OnUpdate when animation requires it.
+- No `{}` or `..` in per-frame or spammy event handlers — reuse tables (`wipe`) and `string.format`.
+- `hooksecurefunc` / `HookScript` on Blizzard code — never replace secure globals with `SetScript`.
+- Inventory/list addons: per-slot diff + changeset patching — **§10**; full container walk is the exception.
+
+---
+
+## 7. Research workflow
+
+1. API in `$RESOURCES\GlobalAPI.lua`
+2. Event in `$RESOURCES\Events.lua`
+3. Pattern in `wow-addon-reference-library.mdc` or hub Appendix B/C
+4. `/reload` with `/console scriptErrors 1`
+
+---
+
+## 8. Per-addon conventions
+
+Each addon should have a **thin** `{addon}-conventions.mdc` (`alwaysApply: false`, `globs: AddonFolder/**`) with namespace, `.toc` order, and module names only — not a copy of this file.
+
+---
+
+## 9. UI audit patterns (2026-07 — verified in NexEnhance sprint)
+
+Apply these when auditing **any** UI-heavy addon (unit frames, nameplates, datatext, chat skins).
+
+### Global unit events → full refresh storms
+
+Registering **`UNIT_FACTION`**, **`UNIT_THREAT_*`**, **`UNIT_CONNECTION`** without filtering repaints **every raid member** on every tick.
+
+**Fix:** (a) filter by watched unit tokens (`target`, `focus`, `pet`, `partyN`, `bossN`, `nameplate*`), and/or (b) **`F.Debounce(0, Refresh)`** to coalesce bursts.
+
+### Nameplate refresh fallback
+
+If a unit event targets a non-nameplate token, **do not** fall back to `RefreshAllVisibleNameplates()` — only refresh the specific plate or skip.
+
+### Perpetual `OnUpdate`
+
+Clear **`SetScript("OnUpdate", nil)`** in `OnDisable`. Early-out when frame hidden / no active item. Re-attach on re-enable if the widget is reused.
+
+### Player identity at file load
+
+`UnitName("player")` at file load can be **nil**. Refresh name/realm/key at **`ADDON_LOADED` / DB init** (`F.RefreshPlayerContext` pattern in NexEnhance). Use runtime identity in chat filters and tooltips — never a load-time cache.
+
+### Settings enable toggle → lifecycle
+
+When users disable a module in settings, call **`OnDisable`** (and **`OnEnable`** when re-enabled) — not only `OnSettingChanged`. Plugins may need a separate path (`ApplyPluginEnable`).
+
+### DataText / social tooltips
+
+See **`wow-datatext-reference.mdc`**: `dataValid`, cap + overflow line, `CHAT_MSG_SYSTEM` invalidation, 5s memory tooltip throttle, hidden-memory sum in display loop.
+
+### Reference UI study folder
+
+**`wow-kkthnxui-resources-guide.mdc`** — NDui, ElvUI, Ellesmere, Hydra, Peterodox, ATT on Desktop (`$KKRESOURCES`).
+
+---
+
+## 10. Inventory & list UI — incremental refresh (2026-07 — Bagforge / BetterBags audit)
+
+Apply when an addon **scans containers, lists, or grids** (bags, bank, guild roster, mail, auction lots) and refreshes on every `BAG_UPDATE` or settings toggle. Goal: **patch what moved**, not rebuild the world.
+
+### Separate data from display
+
+| Layer | Responsibility |
+|-------|----------------|
+| **Scanner / model** | Walk slots once; produce flat `entries[]`, grouped `sections[]`, lookup tables (`byKey`, `byItemID`). No frame code. |
+| **Coordinator** | Routes events → scanner APIs → signals UI with a **changeset** (or `MarkDirty` when closed). |
+| **View** | Reads scanner state; **patches** buttons when changeset is incremental; full layout only on structural change. |
+
+One scanner instance per independent view (backpack vs bank tab) — never share scratch tables between them.
+
+### Per-slot diff (loot hot path)
+
+```
+BAG_UPDATE → mark dirty bag(s) only
+BAG_UPDATE_DELAYED (debounced) → CollectDirtySlotKeys → diff only changed slots
+```
+
+**`CollectDirtySlotKeys`** — compare live `GetContainerItemInfo` to cached entry per dirty slot; skip scan when `BAG_UPDATE` was a no-op (WoW fires many redundant updates).
+
+Slot identity: stable key `bag * 1000 + slot` (or equivalent). Keep `slotsByKey[key]` for O(1) patch/lookup.
+
+**Incremental diff outcomes:** `added`, `removed`, `updated` entry refs. Count-only stack change may need merge finalize when stack-merge is enabled.
+
+### Changeset contract (pass to UI)
+
+Reuse one table per scanner (`wipe` between builds):
+
+| Field | Meaning |
+|-------|---------|
+| `added` / `removed` / `updated` | Entry refs that moved |
+| `dirtyCategories` / `dirtySections` | Groups needing layout or button patch |
+| `incremental` | UI may update buttons in place |
+| `structureChanged` | Membership moved between sections — relayout affected panels |
+| `needsFinalize` | In-place section patch failed — **must** run full sort/merge/section rebuild |
+
+**FinalizeOverlayChangeset:** set `incremental = false` when `needsFinalize` or `structureChanged`.
+
+UI rule: `incremental and not structureChanged` → patch existing widgets (`buttonsByKey`); else layout only `dirty*` sections.
+
+### Structure vs paint signatures
+
+Split panel cache into two signatures:
+
+- **Structure** — item count, order, which entries occupy the grid.
+- **Paint** — icon, count, quality, overlay flags (ilvl, bind, new-item glow, search dim).
+
+Paint-only changes (Pawn arrow, unusable tint, lock overlay) must **not** force full `Layout()` — patch `SetItemEntry` on existing buttons.
+
+### Coordinator pattern (`ApplyScannerRefresh` shape)
+
+Generic shape for any list addon:
+
+```lua
+function ns:ApplyModelRefresh(refreshFn)
+	local changed, needsFinalize = false, false
+	if model and refreshFn and model:HasData() then
+		changed, needsFinalize = refreshFn(model)
+	end
+	if needsFinalize then
+		ns:MarkModelDirty()
+		if ns:AnyViewOpen() then ns:FullRebuild() end
+		return
+	end
+	if not ns:AnyViewOpen() then return end
+	if changed then ns:TriggerCallback("Model.Updated", model.lastChangeset) end
+end
+```
+
+When **no view is open**, still update model if cheap; call `MarkModelDirty()` so next open rebuilds from truth.
+
+### Which refresh to call (generic picker)
+
+| Situation | Prefer |
+|-----------|--------|
+| Filter / category rule toggle | Reclassify existing entries in place |
+| Sort mode change | Re-sort within sections in place |
+| Single item rule (assign, junk, tag) | Refresh only stacks with that `itemID` |
+| Section order pin | Rebuild section order only |
+| Overlay / tint / tooltip field toggle | Refresh display fields on existing entries |
+| Search dim/hide flag | Refresh filter flags only (`INVENTORY_SEARCH_UPDATE`) |
+| Header colour / panel chrome | Display epoch bump — **no** model rebuild |
+| Item removed (delete, vendor, mail) | **Nothing** — wait for `BAG_UPDATE` dirty flush |
+| Plugin registers new category rule | Debounced reclassify, not full walk |
+| Equipped bag count changed | Full model rebuild |
+| Disable stack-merge / un-merge partial | Full rebuild (merged slots not stored) |
+
+### Event ownership — one owner per event
+
+Do **not** register the same high-frequency event in both model and overlay modules:
+
+| Event | Typical owner | Notes |
+|-------|---------------|-------|
+| `BAG_UPDATE` | Model | Mark dirty bags only |
+| `BAG_UPDATE_DELAYED` | Model | Debounced diff scan |
+| `BAG_NEW_ITEMS_UPDATED` | Recent/new-item tracker | Bulk reclassify into "new" section — **not** a second full bag scan in Model |
+| `BAG_CONTAINER_UPDATE` | Model | Full rebuild (bag slots added/removed) |
+| `GET_ITEM_INFO_RECEIVED` | Model | Batch per `itemID`; full rebuild only on `needsFinalize` |
+| `INVENTORY_SEARCH_UPDATE` | Model | Filter flags only |
+
+If Model incremental scan already sets `isNewItem` on loot, a separate module must not also queue `FullRebuild()` on every `BAG_UPDATE_DELAYED`.
+
+### Settings live-apply
+
+Wire each settings key to the **narrowest** refresh API. Avoid a catch-all `OnSettingChanged → FullRebuild()`.
+
+Document intentional full-rebuild keys in addon conventions (stack-merge off, import with structural DB rewrite, etc.).
+
+### Bulk import / DB rewrite order
+
+When import mutates assignments **and** order **and** display metadata:
+
+1. Merge into saved DB.
+2. Reclassify / re-tag entries (membership).
+3. Reorder sections (order pins).
+4. Repaint chrome only (colours, counts) — no full slot walk if membership already correct.
+
+Never reorder sections before reclassify when import changes both.
+
+### Intentional full rebuilds (whitelist)
+
+Keep a short explicit list in addon conventions:
+
+- First login / `_modelDirty` open
+- Container slot count changed
+- Section-patch `needsFinalize` fallback
+- Stack-merge disable
+- Rare async data (`GET_ITEM_INFO`) when category move cannot patch in place
+
+Everything else should be a smell during code review.
+
+### Gotchas (any inventory addon)
+
+- **`needsFinalize`** — never swallow; fallback to full rebuild or UI shows items in wrong sections.
+- **`RefreshDisplay(false)`** — bumps draw epoch only; does not change list membership signatures.
+- **Click clears "new" on closed UI** — update model + `MarkDirty`; do not only repaint when open.
+- **Secret GUIDs** — `Recent:Clear` / slot identity may no-op in instances; plan graceful stale state until next rebuild.
+- **Bank + backpack** — mirror coordinator across views; each view owns its scanner.
+
+**Reference implementation:** Bagforge `Core/Scan.lua`, `Modules/Items.lua`, `.cursor/rules/bagforge-conventions.mdc` § Scan & refresh.

@@ -1,0 +1,112 @@
+---
+description: NexEnhance comment voice — explain why, research incidents, occasional Blizzard snark welcome
+globs: **/*.lua
+alwaysApply: true
+---
+
+# Comment Style And Voice
+
+Comments must **earn their place**: explain *why* (intent, trade-offs, Blizzard/Midnight
+quirks, taint/secret-value gotchas, load-order landmines), never narrate the obvious.
+When you touch a file, **leave it more documented than you found it** — especially
+after debugging something painful.
+
+Write like **a teammate talking**, not like documentation generated for a pull request.
+Short, specific, and tied to the line below — not essays, not bullet manifestos.
+
+**Personality is welcome.** Josh's voice: occasional snark at genuinely cursed API
+design, a little dramatic honesty, mocking Blizzard when they deserve it. Seasoning,
+not the whole meal. Boring loops stay boring.
+
+## Human comments — not AI boilerplate
+
+- **Sound human.** Read it aloud; if it feels like ChatGPT explaining code, rewrite it.
+- **Point at the thing.** "Recycled bubbles keep party blue" beats "This function ensures
+  correct channel color resolution via ChatTypeInfo."
+- **No filler thoughts:** avoid "It is important to note", "This ensures that", "Designed to",
+  "In order to", "Additionally", "Furthermore", "Leverages", "Utilizes."
+- **No attribution dumps in Lua:** don't open files with "Adapted from ElvUI / NDui / Kkthnx".
+  Third-party inspiration lives in cursor rules, not copy-paste credit blocks.
+- **Incident notes stay short:** `-- Incident (ChatEmojis, Jul 2026): recycled bubble, plain text again, old cache skipped transform.`
+
+## Hard rules
+
+- **Code comments only.** Never put jokes in `L["..."]`, changelogs, tooltips, or
+  user-facing errors.
+- **Joke rides with facts.** If the reader learns nothing, cut it.
+- **Clean-ish.** Snarky yes; slurs or genuinely offensive no.
+- **Match existing file shape** — same `-- ---------------------------------------------------------------------------`
+  section headers, same file-header block, same bullet style as sibling modules.
+- **Research before you ship.** Cross-check APIs in `Resources 12.0.7` / Townlong-Yak;
+  note the patch when documenting a workaround (`-- Incident (UIScale, Jun 2026): …`).
+
+## When to speak up (always comment these)
+
+| Situation | What to write |
+|-----------|----------------|
+| Blizzard API footgun | What breaks, what arg is wrong, what event order matters |
+| Secret-value / taint | Why we route instead of read; what throws if you "fix" it wrong |
+| Load-order / timing | Why not `C_Timer.After(0)`, why ADDON_LOADED not PLAYER_LOGIN, etc. |
+| Hook we can't remove | Why `IsEnabled()` gate instead of unregister |
+| "Fixed" regression | One-line incident note + what *not* to try again |
+| Deferred / combat work | Why we wait for regen; what happens if we don't |
+
+## Voice examples (steal the energy, vary the words)
+
+```lua
+-- Blizzard fix this already: SetPoint's second arg is relativeTo, not point.
+-- We compared the wrong arg once and earned a C stack overflow. This is why
+-- we don't code at 3am. (We coded at 3am.)
+
+-- Blizzard, you're sneaky — ignoreFramePositionManager is the same opt-out
+-- GroupLoot uses. Would it kill you to document these in one place?
+
+-- Two UI scale systems stacking? UI the size of a postage stamp. Not on our watch.
+
+-- Writing uiScale on login *after* CombatLog init breaks the chat dock tabs.
+-- I should just play the game instead of reverse-engineering your load order.
+
+-- Midnight said no peeking. Route the secret to the widget and move on.
+
+-- Yes, GetWidth() can be secret now. No, that doesn't make sense. We don't
+-- make the rules, we just survive the expansion.
+
+-- hooksecurefunc forever — we can't uninstall this hook, only gate it when
+-- the module is off. Blizzard why?
+
+-- /run print(C_QuestLog.IsQuestFlaggedCompleted(93744))  -- verify ID still live
+```
+
+## File header block (standard)
+
+```lua
+--[[
+	NexEnhance - Module Name
+	-------------------------------------------------------------------------
+	What it does in plain English (1–3 sentences).
+	Non-obvious constraints (combat, secrets, reload required, Blizzard fights us).
+--]]
+```
+
+Section dividers for logic chunks:
+
+```lua
+-- ---------------------------------------------------------------------------
+-- Short section title
+-- ---------------------------------------------------------------------------
+```
+
+## Debug + comments work together
+
+- Register `ns.Debug.BindModule` for anything users report bugs on (scale, movers, quest automation).
+- Put **expectations** in the debug scope when there's an invariant worth checking (`useUiScale == 0`, etc.).
+- `self:DebugLog("info", …)` for flow tracing when scope is on — don't spam chat by default.
+
+## Anti-patterns
+
+- `-- increment i` / `-- return the table` (narration).
+- Joke on every function (reader stops reading).
+- Wiki-only API claims with no FrameXML cross-check.
+- Removing a workaround comment when deleting the workaround — future you needs the story.
+- **AI voice:** "This module is responsible for…", "Ensures compatibility with…", "Handles the case where…" (rewrite or delete).
+- **Port credits in headers:** "ElvUI-style", "adapted from", "Inspired by" — use `nexenhance-original-code.mdc` instead.

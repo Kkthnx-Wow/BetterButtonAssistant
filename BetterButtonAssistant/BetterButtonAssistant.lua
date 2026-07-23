@@ -38,25 +38,40 @@ local C_Spell_GetSpellTexture = NS.C_Spell_GetSpellTexture
 local C_Spell_IsSpellInRange = NS.C_Spell_IsSpellInRange
 local C_NamePlate = NS.C_NamePlate
 local INTERRUPT_SPELLS = NS.INTERRUPT_SPELLS
+local SOOTHE_SPELLS = NS.SOOTHE_SPELLS
+local SOOTHE_MAX_AURA_SLOTS = NS.SOOTHE_MAX_AURA_SLOTS or 5
+local C_UnitAuras = NS.C_UnitAuras
+local C_CurveUtil = NS.C_CurveUtil
+local CreateColor = NS.CreateColor
 
 -- Trinket tracker companion (equipped on-use trinket icons + secret-safe cooldown).
 local GetItemSpell = NS.GetItemSpell
 local GetInventoryItemID = NS.GetInventoryItemID
 local GetInventoryItemTexture = NS.GetInventoryItemTexture
 
--- Druid Travel Form (3) and Flight Form (27) read as "mounted" for hide purposes.
-local TRAVEL_FORM_IDS = { [3] = true, [27] = true }
+-- Druid Travel Form reads as "mounted" for hide purposes. Since patch 7.0.3 the old
+-- Aquatic / Flight / Swift Flight forms were merged into one Travel Form that changes
+-- by location, so GetShapeshiftFormID reports a DIFFERENT constant depending on where
+-- the druid is: land stag = 3, aquatic seal = 4, swift flight = 27, flight bird = 29.
+-- All four must be covered or a flying/swimming druid in Travel Form never gets hidden.
+-- (Verified against Wowpedia API_GetShapeshiftFormID + Travel Form 7.0.3 merge notes.)
+local TRAVEL_FORM_IDS = { [3] = true, [4] = true, [27] = true, [29] = true }
 
 -- Companion widgets, created lazily the first time their feature is enabled.
 local interruptFrame
 local interruptSpellID
 local interruptCastMode = {}
+local sootheCue
+local sootheSpellID
+local sootheSelectorCurve -- DispelType-9 step curve, or false if unavailable
 local counterText
 local rangeReadout
 local trinketFrames
 local TRINKET_SLOTS = { 13, 14 }
 local queueFrames
 local defensiveFrames
+local gapCloserFrames
+local gapCloserHideAfter = 0 -- hide-debounce deadline; smooths melee-boundary jitter
 local sideUsed
 local DEFENSIVE_DIM = 0.55
 local ApplyActionState
@@ -118,13 +133,34 @@ end)
 
 frame:SetScript("OnDragStop", function(self)
 	self:StopMovingOrSizing()
-	-- Persist position to DB so it survives reloads.
-	local point, _, relPoint, x, y = self:GetPoint()
+	-- Persist position so it survives reloads. Save only point + x + y (dropping the
+	-- relativePoint) and restore with the point as BOTH the anchor and the relative
+	-- point against UIParent. GetPoint() after StartMoving can hand back a relativePoint
+	-- and relativeTo that don't round-trip when fed straight back into SetPoint, so the
+	-- old 5-arg save/restore drifted or didn't stick. This point-to-same-point-on-
+	-- UIParent form always round-trips. (Mirrors JustAC's SavePosition.)
+	local point, _, _, x, y = self:GetPoint()
 	if point then
 		NS.db.framePoint = point
-		NS.db.frameRelPoint = relPoint
 		NS.db.frameX = x
 		NS.db.frameY = y
+
+		-- LibEditMode is bundled, so on reload the position is restored from the active
+		-- LEM layout table (NS.db.layouts[layoutName]), NOT from framePoint. A plain drag
+		-- only wrote framePoint, so the drag was lost on reload. Mirror the drag into the
+		-- active layout too, so whichever restore path runs sees the fresh spot. Guarded:
+		-- GetActiveLayoutName is nil until the layout has loaded from the server.
+		local LEM = NS.LibEditMode
+		if LEM and LEM.GetActiveLayoutName then
+			local layoutName = LEM:GetActiveLayoutName()
+			if layoutName then
+				NS.db.layouts = NS.db.layouts or {}
+				NS.db.layouts[layoutName] = NS.db.layouts[layoutName] or {}
+				NS.db.layouts[layoutName].point = point
+				NS.db.layouts[layoutName].x = x
+				NS.db.layouts[layoutName].y = y
+			end
+		end
 	end
 end)
 
@@ -693,8 +729,12 @@ end
 
 local function ResolveGlowColor(b)
 	local preset
-	if b.isDefensive then
+	if b.isSootheGlow then
+		preset = "green"
+	elseif b.isDefensive then
 		preset = NS.db.defensiveGlowColor or "green"
+	elseif b.isGapCloser then
+		preset = NS.db.gapCloserGlowColor or "blue"
 	else
 		preset = NS.db.glowColor or "gold"
 	end
@@ -757,6 +797,9 @@ end
 local function DefaultGlowHostSize(b)
 	if b.isDefensive then
 		return (NS.db and NS.db.defensiveSize) or 32
+	end
+	if b.isGapCloser then
+		return (NS.db and NS.db.gapCloserSize) or 36
 	end
 	if b.slotID then
 		return (NS.db and NS.db.trinketSize) or 36
@@ -871,6 +914,39 @@ local function CreateSuggestionButton(parent)
 	b.hotkey:SetJustifyH("RIGHT")
 	b.hotkey:SetDrawLayer("OVERLAY", 7)
 
+	-- Key-press flash: a quick additive shimmer over the icon when the player presses
+	-- the key that matches the current suggestion. Lives on `b` (not frameOverlay) so it
+	-- draws UNDER the metal border ring; masked to the icon so it keeps the rounded
+	-- corners instead of flashing a hard square over the frame.
+	b.flash = b:CreateTexture(nil, "OVERLAY", nil, 7)
+	b.flash:SetAllPoints(b.icon)
+	b.flash:SetColorTexture(1, 1, 1)
+	b.flash:SetBlendMode("ADD")
+	b.flash:SetAlpha(0)
+	if b.iconMask then
+		pcall(function()
+			b.flash:AddMaskTexture(b.iconMask)
+		end)
+	end
+	do
+		-- Snap up, fade down — feels like a press "pop" rather than a slow glow.
+		local ag = b.flash:CreateAnimationGroup()
+		local up = ag:CreateAnimation("Alpha")
+		up:SetFromAlpha(0)
+		up:SetToAlpha(0.55)
+		up:SetDuration(0.05)
+		up:SetOrder(1)
+		local down = ag:CreateAnimation("Alpha")
+		down:SetFromAlpha(0.55)
+		down:SetToAlpha(0)
+		down:SetDuration(0.22)
+		down:SetOrder(2)
+		ag:SetScript("OnFinished", function()
+			b.flash:SetAlpha(0)
+		end)
+		b.flashAnim = ag
+	end
+
 	-- Proc/activation glow via LibCustomGlow (shared by suggestion + companions).
 	AttachProcGlow(b)
 
@@ -903,6 +979,147 @@ local function SetGlowShown(b, shown)
 		end
 	else
 		ProcGlowStop(b)
+	end
+end
+
+-- Glow hysteresis for the MAIN suggestion button. The assisted-combat pick can flip
+-- to an off-proc spell (a builder) for a single tick while a maintained proc (Hot
+-- Streak, Lava Surge, ...) is still lit on the spell it hands back to. Stopping the
+-- glow on that one-tick gap and restarting it the next tick replays LibCustomGlow's
+-- bright intro burst — the "flash between spells" Blizzard's own one-button never
+-- shows (its proc overlay stays attached continuously). So turning the glow ON is
+-- immediate (procs must feel instant), but turning it OFF holds for GLOW_OFF_SETTLE
+-- first: if the decision flips back to ON within that window the glow never actually
+-- stopped, so there's no blink. A genuinely sustained off-proc suggestion still clears
+-- the glow once the window passes. Mirrors JustAC's ApplyDefensiveGlow settle-time.
+-- The window spans ~2 combat ticks (updateRate ~0.12s) so it reliably bridges the
+-- one-tick handoff gap; it's imperceptible next to human reaction time.
+local GLOW_OFF_SETTLE = 0.25
+local function SetGlowShownStable(b, want, now)
+	if not b then
+		return
+	end
+	want = not not want
+	if want then
+		-- ON is immediate; cancel any pending OFF. SetGlowShown early-outs when the
+		-- glow is already active, so a flip back mid-hold does NOT restart the anim.
+		b._glowOffPendingAt = nil
+		SetGlowShown(b, true)
+		return
+	end
+	-- want == false:
+	if not b._glowActive then
+		-- Already off — nothing to hold or debounce.
+		b._glowOffPendingAt = nil
+		return
+	end
+	now = now or GetTime()
+	if not b._glowOffPendingAt then
+		-- First tick that wants OFF: start the hold, keep glowing for now.
+		b._glowOffPendingAt = now
+		return
+	end
+	if now - b._glowOffPendingAt >= GLOW_OFF_SETTLE then
+		-- Held stable long enough: commit the OFF.
+		b._glowOffPendingAt = nil
+		SetGlowShown(b, false)
+	end
+	-- else: still inside the settle window — leave the glow running.
+end
+
+-- ---------------------------------------------------------------------------
+-- Key-press flash — "yes, that one" feedback
+-- ---------------------------------------------------------------------------
+-- When the pressed key matches the current suggestion's keybind, pop the flash on
+-- the main button. Matching reuses the SAME display string we already cache on the
+-- button (b._hotkeyText): take the canonical chord for the press (Blizzard's own
+-- CreateKeyChordStringUsingMetaKeyState — identical modifier ordering to the binds
+-- we stored), run it through our binding-substitution, and compare. No new keybind
+-- DB, no secret values — pure input feedback, and it costs nothing until a key moves.
+local function StartMainFlash(b)
+	if not b or not b.flashAnim then
+		return
+	end
+	if b.flashAnim:IsPlaying() then
+		b.flashAnim:Stop()
+	end
+	b.flashAnim:Play()
+end
+
+-- Mouse buttons 4/5 (side buttons) — OnKeyDown never fires for the mouse, so we poll
+-- these on a light throttle. Left/right/middle are excluded: they fire constantly and
+-- are almost never bound to a rotational spell. The ~50ms poll latency is invisible next
+-- to human reaction time. NOTE two different spellings: IsMouseButtonDown wants the API
+-- name ("Button4"), while the keybind/chord token is uppercase ("BUTTON4") — mixing them
+-- up silently never matches (verified in Blizzard_SharedXML/BindingUtil.lua).
+local KEYPRESS_MOUSE_BUTTONS = {
+	{ api = "Button4", token = "BUTTON4" },
+	{ api = "Button5", token = "BUTTON5" },
+}
+local keyPressFrame
+local mousePollAccum = 0
+local prevMouseDown = {}
+
+-- Compare a pressed chord (already canonical, e.g. "SHIFT-3") against the main
+-- button's cached hotkey display text and flash on a match.
+local function MatchKeyPressAndFlash(chord)
+	local b = frame and frame.button
+	if not b or not b:IsVisible() then
+		return
+	end
+	-- Typing in chat/macro/search? The keys aren't casts — don't blink on a coincidental
+	-- match. GetCurrentKeyBoardFocus returns the focused edit box (Blizzard uses it the
+	-- same way in UIParent's ClearCurrentKeyboardFocus).
+	if NS.GetCurrentKeyBoardFocus and NS.GetCurrentKeyBoardFocus() then
+		return
+	end
+	local want = b._hotkeyText
+	if not want or want == "" then
+		return
+	end
+	if NS.improvedGetBindingText(chord) == want then
+		StartMainFlash(b)
+	end
+end
+
+-- Enable/disable the detector to match the flashOnKeyPress setting. Propagates keyboard
+-- input so the game still receives every key — we only watch, never swallow.
+function NS.UpdateKeyPressFlash()
+	local on = NS.db and NS.db.flashOnKeyPress
+	if on and not keyPressFrame then
+		keyPressFrame = NS.CreateFrame("Frame", nil, NS.UIParent)
+		keyPressFrame:SetPropagateKeyboardInput(true)
+		keyPressFrame:SetScript("OnKeyDown", function(_, key)
+			-- Bare modifier presses can't match a bind; skip them cheaply.
+			if key == "LSHIFT" or key == "RSHIFT" or key == "LCTRL" or key == "RCTRL" or key == "LALT" or key == "RALT" then
+				return
+			end
+			if NS.CreateKeyChordStringUsingMetaKeyState then
+				MatchKeyPressAndFlash(NS.CreateKeyChordStringUsingMetaKeyState(key))
+			end
+		end)
+		keyPressFrame:SetScript("OnUpdate", function(_, elapsed)
+			mousePollAccum = mousePollAccum + elapsed
+			if mousePollAccum < 0.05 then
+				return
+			end
+			mousePollAccum = 0
+			if not NS.IsMouseButtonDown or not NS.CreateKeyChordStringUsingMetaKeyState then
+				return
+			end
+			for i = 1, #KEYPRESS_MOUSE_BUTTONS do
+				local btn = KEYPRESS_MOUSE_BUTTONS[i]
+				local down = NS.IsMouseButtonDown(btn.api)
+				if down and not prevMouseDown[i] then
+					MatchKeyPressAndFlash(NS.CreateKeyChordStringUsingMetaKeyState(btn.token))
+				end
+				prevMouseDown[i] = down
+			end
+		end)
+	end
+	if keyPressFrame then
+		keyPressFrame:EnableKeyboard(on and true or false)
+		keyPressFrame:SetShown(on and true or false)
 	end
 end
 
@@ -1234,6 +1451,10 @@ local INTERRUPT_DIM = 0.25 -- nothing to kick / out of range / on cooldown-ish
 local INTERRUPT_ON_CD = 0.5 -- castable target but our interrupt is down
 local INTERRUPT_READY = 1.0 -- kick it now
 
+-- Forward decl: UpdateSoothe (above) and interrupt tooltip need this at runtime;
+-- Lua 5.1 would otherwise bind a global nil if we only define it later.
+local ActiveInterruptUnit
+
 local function EnsureInterruptFrame()
 	if interruptFrame then
 		return interruptFrame
@@ -1335,6 +1556,341 @@ function NS.DetectInterruptSpell()
 	end
 end
 
+-- ---------------------------------------------------------------------
+-- Enrage soothe overlay (DispelType 9 via GetAuraDispelTypeColor)
+-- Separate frame pinned over the interrupt icon — not a child, because the
+-- kick dims/hides with no cast while soothe must show for enrage alone.
+-- Slot alphas are engine-secret; we never branch on "is enraged".
+-- ---------------------------------------------------------------------
+
+local function IsSpellInPlayerBook(spellID)
+	if not spellID or not C_SpellBook_IsSpellInSpellBook then
+		return false
+	end
+	local bank = Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player
+	local known
+	if bank ~= nil then
+		local ok, res = NS.pcall(C_SpellBook_IsSpellInSpellBook, spellID, bank)
+		known = ok and res
+	end
+	if known == nil then
+		local ok, res = NS.pcall(C_SpellBook_IsSpellInSpellBook, spellID)
+		known = ok and res
+	end
+	return known == true
+end
+
+local function ResolveSpellOverride(spellID)
+	local resolved = spellID
+	if C_Spell_GetOverrideSpell then
+		local ok, ov = NS.pcall(C_Spell_GetOverrideSpell, spellID, 0, false)
+		if ok and ov and not (issecretvalue and issecretvalue(ov)) then
+			resolved = ov
+		end
+	end
+	return resolved
+end
+
+-- Step curve: alpha 1 only at dispel type x=9 (Enrage). Built once.
+local function GetSootheSelectorCurve()
+	if sootheSelectorCurve ~= nil then
+		return sootheSelectorCurve or nil
+	end
+	local cu = C_CurveUtil
+	local stepType = Enum and Enum.LuaCurveType and Enum.LuaCurveType.Step
+	if not (cu and cu.CreateColorCurve and stepType and CreateColor
+		and C_UnitAuras and C_UnitAuras.GetAuraDispelTypeColor
+		and C_UnitAuras.GetAuraDataByIndex) then
+		sootheSelectorCurve = false
+		return nil
+	end
+	local c = cu.CreateColorCurve()
+	c:SetType(stepType)
+	c:AddPoint(0, CreateColor(0, 0, 0, 0))
+	c:AddPoint(9, CreateColor(1, 1, 1, 1)) -- Enrage
+	c:AddPoint(10, CreateColor(0, 0, 0, 0))
+	sootheSelectorCurve = c
+	return c
+end
+
+local function SootheCueAvailable()
+	return GetSootheSelectorCurve() ~= nil
+end
+
+-- First known soothe for this character (talent-gated entries need any requires ID).
+function NS.DetectSootheSpell()
+	sootheSpellID = nil
+	if not SOOTHE_SPELLS then
+		return
+	end
+	for i = 1, #SOOTHE_SPELLS do
+		local entry = SOOTHE_SPELLS[i]
+		local id = entry and entry.id
+		if id and IsSpellInPlayerBook(id) then
+			local gated = false
+			local reqs = entry.requires
+			if reqs then
+				gated = true
+				for j = 1, #reqs do
+					if IsSpellInPlayerBook(reqs[j]) then
+						gated = false
+						break
+					end
+				end
+			end
+			if not gated then
+				sootheSpellID = ResolveSpellOverride(id)
+				return
+			end
+		end
+	end
+end
+
+local function CompanionSlotNeedsInterruptChrome()
+	return NS.db and (NS.db.interruptEnabled or NS.db.sootheEnabled)
+end
+
+local function HideSootheCue()
+	if not sootheCue then
+		return
+	end
+	if sootheCue.slots then
+		for i = 1, SOOTHE_MAX_AURA_SLOTS do
+			local slot = sootheCue.slots[i]
+			if slot then
+				slot:SetAlpha(0)
+				SetGlowShown(slot, false)
+			end
+		end
+	end
+	sootheCue:Hide()
+end
+
+local function BuildSootheSlot(cue, sz)
+	local slot = NS.CreateFrame("Frame", nil, cue)
+	slot:SetAllPoints(cue)
+	slot:EnableMouse(false)
+	slot.isSootheGlow = true
+
+	local icon = slot:CreateTexture(nil, "ARTWORK")
+	icon:SetAllPoints(slot)
+	slot.iconTexture = icon
+	-- Same rounded mask ratio as BuildCompanionIcon (mask inset 64/45).
+	if slot.CreateMaskTexture then
+		local okMask = NS.pcall(function()
+			local mask = slot:CreateMaskTexture()
+			mask:SetAllPoints(icon)
+			mask:SetAtlas("UI-HUD-ActionBar-IconFrame-Mask")
+			mask:SetSize(sz * (64 / 45), sz * (64 / 45))
+			icon:AddMaskTexture(mask)
+			slot.IconMask = mask
+		end)
+		if not okMask then
+			icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+		end
+	end
+
+	local border = slot:CreateTexture(nil, "OVERLAY")
+	border:SetAtlas("UI-HUD-ActionBar-IconFrame")
+	border:SetSize(sz * (46 / 45), sz)
+	border:SetPoint("CENTER", slot, "CENTER", 0, 0)
+	slot.Border = border
+
+	local hkFrame = NS.CreateFrame("Frame", nil, slot)
+	hkFrame:SetAllPoints(slot)
+	hkFrame:SetFrameLevel(slot:GetFrameLevel() + 3)
+	local hk = hkFrame:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
+	hk:SetJustifyH("RIGHT")
+	hk:SetPoint("TOPRIGHT", slot, "TOPRIGHT", -3, -3)
+	slot.hotkeyText = hk
+
+	-- Small clone of the enrage buff icon (texture sink; never read the ID).
+	local auraSz = math_floor(sz * 0.7)
+	local aura = NS.CreateFrame("Frame", nil, slot)
+	aura:SetSize(auraSz, auraSz)
+	aura:SetPoint("BOTTOM", slot, "TOP", 0, 2)
+	local aicon = aura:CreateTexture(nil, "ARTWORK")
+	aicon:SetAllPoints(aura)
+	slot.auraIcon = aicon
+	local aborder = aura:CreateTexture(nil, "OVERLAY")
+	aborder:SetAtlas("UI-HUD-ActionBar-IconFrame")
+	aborder:SetSize(auraSz * (46 / 45), auraSz)
+	aborder:SetPoint("CENTER", aura, "CENTER", 0, 0)
+	slot.auraClone = aura
+
+	AttachProcGlow(slot)
+	slot:SetAlpha(0)
+	return slot
+end
+
+local function ApplySootheSpellChrome(cue)
+	if not cue or not sootheSpellID then
+		return
+	end
+	local iconID = C_Spell_GetSpellTexture and C_Spell_GetSpellTexture(sootheSpellID)
+	local hotkey = ""
+	if NS.db and NS.db.showKeybind and NS.GetKeyBindForSpellID then
+		hotkey = NS.GetKeyBindForSpellID(sootheSpellID) or ""
+	end
+	for i = 1, SOOTHE_MAX_AURA_SLOTS do
+		local slot = cue.slots[i]
+		if slot then
+			if iconID then
+				slot.iconTexture:SetTexture(iconID)
+			end
+			if slot.hotkeyText then
+				slot.hotkeyText:SetText(hotkey)
+				slot.hotkeyText:SetShown(hotkey ~= "")
+			end
+		end
+	end
+end
+
+local function EnsureSootheCue(anchor)
+	if not anchor or not SootheCueAvailable() then
+		return nil
+	end
+	if sootheCue then
+		sootheCue:SetParent(anchor:GetParent())
+		sootheCue:ClearAllPoints()
+		sootheCue:SetAllPoints(anchor)
+		local ok, lvl = NS.pcall(function()
+			return anchor:GetFrameLevel()
+		end)
+		sootheCue:SetFrameLevel((ok and lvl or 0) + 16)
+		ApplySootheSpellChrome(sootheCue)
+		return sootheCue
+	end
+
+	local sz = (anchor.GetWidth and anchor:GetWidth()) or (NS.db and NS.db.buttonSize) or 40
+	if not sz or sz <= 0 then
+		sz = (NS.db and NS.db.buttonSize) or 40
+	end
+	local cue = NS.CreateFrame("Frame", nil, anchor:GetParent())
+	cue:SetAllPoints(anchor)
+	cue:SetFrameStrata(anchor:GetFrameStrata())
+	cue:EnableMouse(false)
+	local ok, lvl = NS.pcall(function()
+		return anchor:GetFrameLevel()
+	end)
+	cue:SetFrameLevel((ok and lvl or 0) + 16)
+	cue.slots = {}
+	for i = 1, SOOTHE_MAX_AURA_SLOTS do
+		cue.slots[i] = BuildSootheSlot(cue, sz)
+	end
+	-- Hidden cooldown host: drives soothe readiness without covering the kick.
+	cue.cooldown = NS.CreateFrame("Cooldown", nil, cue, "CooldownFrameTemplate")
+	cue.cooldown:Hide()
+	cue:Hide()
+	sootheCue = cue
+	ApplySootheSpellChrome(cue)
+	return cue
+end
+
+-- Active unit for soothe when interrupt isn't casting (auto falls back to target).
+local function ActiveSootheUnit()
+	local mode = (NS.db and NS.db.interruptUnit) or "target"
+	if mode == "target" or mode == "focus" then
+		return mode
+	end
+	-- Auto: prefer focus if it exists (same as interrupt at-rest preference).
+	if UnitExists("focus") then
+		return "focus"
+	end
+	return "target"
+end
+
+local function DriveSootheCue(unit)
+	local cue = sootheCue
+	if not cue or not cue.slots then
+		return
+	end
+	local sel = GetSootheSelectorCurve()
+	local gadbi = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
+	local gadtc = C_UnitAuras and C_UnitAuras.GetAuraDispelTypeColor
+
+	local readiness = sootheSpellID and RenderCooldownReadiness(cue.cooldown, sootheSpellID) or nil
+	-- Probe host only — never leave a swipe over the kick icon.
+	if cue.cooldown then
+		cue.cooldown:Clear()
+		cue.cooldown:Hide()
+	end
+	local onCd = readiness == false
+	local live = sel and gadbi and gadtc and sootheSpellID and not onCd
+		and unit and UnitExists(unit) and UnitCanAttack("player", unit)
+
+	-- Range gate — IsSpellInRange returns are plain (SecretArguments only).
+	if live and C_Spell_IsSpellInRange then
+		local inRange = C_Spell_IsSpellInRange(sootheSpellID, unit)
+		if inRange == false then
+			live = false
+		end
+	end
+
+	local anyAura = false
+	for i = 1, SOOTHE_MAX_AURA_SLOTS do
+		local slot = cue.slots[i]
+		local a = live and gadbi(unit, i, "HELPFUL") or nil
+		if a then
+			anyAura = true
+			NS.pcall(function()
+				local c = gadtc(unit, a.auraInstanceID, sel)
+				slot:SetAlpha(c.a) -- secret in combat; 1 iff DispelType 9
+			end)
+			-- Pass-through enrage buff icon (texture sink; never read).
+			if slot.auraIcon and a.icon then
+				slot.auraIcon:SetTexture(a.icon)
+			end
+		else
+			slot:SetAlpha(0)
+		end
+	end
+
+	-- Green glow on every slot; invisible slots stay alpha 0 so the OR is render-only.
+	-- Fail-closed: confirmed ready only (same rule as kick / defensives).
+	local wantGlow = live and readiness == true
+	for i = 1, SOOTHE_MAX_AURA_SLOTS do
+		SetGlowShown(cue.slots[i], wantGlow)
+	end
+
+	if anyAura or live then
+		cue:Show()
+	else
+		cue:Show()
+	end
+end
+
+function NS.UpdateSoothe()
+	if not NS.db or not NS.db.sootheEnabled or not SootheCueAvailable() then
+		HideSootheCue()
+		return
+	end
+
+	if not sootheSpellID then
+		NS.DetectSootheSpell()
+	end
+	if not sootheSpellID then
+		HideSootheCue()
+		return
+	end
+
+	-- Need the interrupt chrome as the layout anchor (shared footprint).
+	local f = EnsureInterruptFrame()
+	f:Show()
+	local cue = EnsureSootheCue(f)
+	if not cue then
+		return
+	end
+
+	local unit = ActiveSootheUnit()
+	-- When interrupt is also watching casts, prefer the same active cast unit so
+	-- focus-kick M+ setups keep enrage and kick on one subject.
+	if NS.db.interruptEnabled then
+		unit = ActiveInterruptUnit()
+	end
+	DriveSootheCue(unit)
+end
+
 -- Routes the (possibly secret) notInterruptible flag to alpha without ever reading
 -- it in a conditional. SetAlphaFromBoolean is the Blizzard-sanctioned secret sink;
 -- fall back gracefully on older clients, and fail open if we somehow can't read it.
@@ -1378,7 +1934,7 @@ end
 --           focus if one exists (so a focus-kicker still sees range/CD at rest),
 --           else the target. This makes the single icon track whatever is actually
 --           interruptible without the player having to pick.
-local function ActiveInterruptUnit()
+ActiveInterruptUnit = function()
 	local mode = (NS.db and NS.db.interruptUnit) or "target"
 	if mode == "target" or mode == "focus" then
 		return mode
@@ -1396,15 +1952,27 @@ local function ActiveInterruptUnit()
 end
 
 function NS.UpdateInterrupt()
-	if not NS.db or not NS.db.interruptEnabled then
+	local wantSlot = CompanionSlotNeedsInterruptChrome()
+	if not wantSlot then
 		if interruptFrame then
 			interruptFrame:Hide()
 		end
+		HideSootheCue()
 		return
 	end
 
 	local f = EnsureInterruptFrame()
 	f:Show()
+
+	-- Soothe-only: still show the shared slot chrome (dimmed kick placeholder /
+	-- empty until DetectInterrupt fills it), then drive the overlay.
+	if NS.db.sootheEnabled and not NS.db.interruptEnabled then
+		f:SetAlpha(INTERRUPT_DIM)
+		f.cooldown:Clear()
+		SetGlowShown(f, false)
+		NS.UpdateSoothe()
+		return
+	end
 
 	if not interruptSpellID then
 		NS.DetectInterruptSpell()
@@ -1418,16 +1986,18 @@ function NS.UpdateInterrupt()
 		f:SetAlpha(INTERRUPT_DIM)
 		f.cooldown:Clear()
 		SetGlowShown(f, false)
+		NS.UpdateSoothe()
 		return
 	end
 
-	-- Range gate (fail open when the result is secret or unknown).
+	-- Range gate — IsSpellInRange returns are plain (SecretArguments only).
 	if C_Spell_IsSpellInRange then
 		local inRange = C_Spell_IsSpellInRange(interruptSpellID, unit)
-		if not (issecretvalue and issecretvalue(inRange)) and inRange == false then
+		if inRange == false then
 			f:SetAlpha(INTERRUPT_DIM)
 			f.cooldown:Clear()
 			SetGlowShown(f, false)
+			NS.UpdateSoothe()
 			return
 		end
 	end
@@ -1478,6 +2048,9 @@ function NS.UpdateInterrupt()
 			glowFrame:SetAlpha(1)
 		end
 	end
+
+	-- Soothe overlay: same unit footprint; draws above kick when DispelType-9 is up.
+	NS.UpdateSoothe()
 end
 
 -- True if this unit's cast events should drive the interrupt indicator under the
@@ -1555,17 +2128,19 @@ local INTERRUPT_TARGET_EVENTS = {
 	"UNIT_SPELLCAST_INTERRUPTED",
 }
 
--- Conditional event registration: the cast events only wake us up while the interrupt
--- indicator is enabled (optimization-guide §5), and only for the unit(s) the current
--- interruptUnit setting actually watches (target / focus / both for auto). The
--- focus-changed event is registered only when a focus is involved.
+-- Conditional event registration: cast events only while interrupt is enabled;
+-- UNIT_AURA only while soothe is enabled. Shared interruptUnit watch mode.
+-- Focus-changed is registered when either feature watches focus/auto.
 function NS.UpdateInterruptRegistration()
-	local on = NS.db and NS.db.interruptEnabled
+	local interruptOn = NS.db and NS.db.interruptEnabled
+	local sootheOn = NS.db and NS.db.sootheEnabled and SootheCueAvailable()
+	local on = interruptOn or sootheOn
 	local mode = (NS.db and NS.db.interruptUnit) or "target"
 	local watchFocus = on and (mode == "focus" or mode == "auto")
+
 	for i = 1, #INTERRUPT_TARGET_EVENTS do
 		local ev = INTERRUPT_TARGET_EVENTS[i]
-		if on then
+		if interruptOn then
 			if mode == "focus" then
 				addonFrame:RegisterUnitEvent(ev, "focus")
 			elseif mode == "auto" then
@@ -1581,16 +2156,49 @@ function NS.UpdateInterruptRegistration()
 			end
 		end
 	end
+
+	-- Enrage auras: unit-scoped UNIT_AURA (never raid-wide).
+	if sootheOn then
+		if mode == "focus" then
+			addonFrame:RegisterUnitEvent("UNIT_AURA", "focus")
+		elseif mode == "auto" then
+			addonFrame:RegisterUnitEvent("UNIT_AURA", "target", "focus")
+		else
+			addonFrame:RegisterUnitEvent("UNIT_AURA", "target")
+		end
+	else
+		if addonFrame.UnregisterUnitEvent then
+			addonFrame:UnregisterUnitEvent("UNIT_AURA")
+		else
+			addonFrame:UnregisterEvent("UNIT_AURA")
+		end
+		HideSootheCue()
+	end
+
 	if watchFocus then
 		addonFrame:RegisterEvent("PLAYER_FOCUS_CHANGED")
 	else
 		addonFrame:UnregisterEvent("PLAYER_FOCUS_CHANGED")
 	end
-	if on then
+
+	if interruptOn then
 		NS.DetectInterruptSpell()
 		PollAllInterruptUnits()
 	end
+	if sootheOn then
+		NS.DetectSootheSpell()
+	end
 	NS.UpdateInterrupt()
+end
+
+function NS.OnSootheUnitAura(unit)
+	if not NS.db or not NS.db.sootheEnabled then
+		return
+	end
+	if not IsWatchedInterruptUnit(unit) then
+		return
+	end
+	NS.UpdateSoothe()
 end
 
 -- =====================================================================
@@ -1787,23 +2395,19 @@ function NS.UpdateRangeReadout()
 		lastRangeText = text
 	end
 
-	-- Color the readout in/out of range. Default (zero-config) source is the
-	-- currently-suggested spell's own range, so it's useful for everyone out of the
-	-- box. A per-spec spell-range list (Advanced) overrides this when filled in, for
-	-- players who want it keyed off specific abilities. Both are secret-safe and
-	-- return nil ("can't tell") rather than guessing, in which case we stay neutral.
+	-- Color the readout in/out of range. Default source is the suggested spell's
+	-- own range; a per-spec list (Advanced) overrides when filled in.
+	-- IsSpellInRange returns are plain (SecretArguments only, Resources 12.0.7).
 	local inRange = NS.IsTargetInSpecRange and NS.IsTargetInSpecRange()
 	if inRange == nil then
 		local b = frame.button
 		local sid = b and b.spellID
 		if sid and C_Spell_IsSpellInRange then
 			local r = C_Spell_IsSpellInRange(sid, "target")
-			if not (issecretvalue and issecretvalue(r)) then
-				if r == true then
-					inRange = true
-				elseif r == false then
-					inRange = false
-				end
+			if r == true then
+				inRange = true
+			elseif r == false then
+				inRange = false
 			end
 		end
 	end
@@ -2025,7 +2629,7 @@ local function AllocateSide(side, extent)
 end
 
 local function AnchorInterruptFrame()
-	if not interruptFrame or not NS.db or not NS.db.interruptEnabled or not frame then
+	if not interruptFrame or not NS.db or not CompanionSlotNeedsInterruptChrome() or not frame then
 		return
 	end
 	local size = NS.db.buttonSize or 40
@@ -2044,6 +2648,10 @@ local function AnchorInterruptFrame()
 	else
 		local off = AllocateSide("below", size)
 		interruptFrame:SetPoint("TOP", frame, "BOTTOM", 0, -off)
+	end
+	-- Keep soothe cue locked to the interrupt footprint after moves/resizes.
+	if sootheCue and NS.db.sootheEnabled then
+		EnsureSootheCue(interruptFrame)
 	end
 end
 
@@ -2095,59 +2703,35 @@ local function PositionCompanionGroup(items, position)
 	end
 end
 
--- Positions trinket and defensive companion frames.
--- When both groups share the same position they are merged into one combined stack
--- (trinkets first, then defensives) — this is the default left-side behaviour.
--- When they differ each group is positioned independently on its own side.
+-- Positions the stackable companion frames (trinkets, defensives, gap closer).
+-- Each group has its own position preset; groups landing on the SAME side merge into
+-- one centered stack in collect order (trinkets → defensives → gap closer), so any
+-- combination of shared/independent sides just works.
+local STACK_SIDES = { "left", "right", "above", "below" }
 local function ReanchorLeftStack()
-	if not frame then return end
+	if not frame or not NS.db then return end
 
-	local trinketPos  = (NS.db and NS.db.trinketPosition)   or "above"
-	local defPos      = (NS.db and NS.db.defensivePosition) or "left"
-	local trinketSize = (NS.db and NS.db.trinketSize)       or 36
-	local trinketGap  = (NS.db and NS.db.trinketSpacing)    or 6
-	local defSize     = (NS.db and NS.db.defensiveSize)     or 32
-	local defGap      = (NS.db and NS.db.defensiveSpacing)  or 4
-
-	local trinketItems = {}
-	if trinketFrames and NS.db and NS.db.trinketEnabled then
-		for i = 1, #trinketFrames do
-			if trinketFrames[i]:IsShown() then
-				trinketItems[#trinketItems + 1] = { f = trinketFrames[i], size = trinketSize, gap = trinketGap }
+	local buckets = { left = {}, right = {}, above = {}, below = {} }
+	local function collect(frames, enabled, size, gap, pos)
+		if not frames or not enabled then return end
+		local bucket = buckets[pos] or buckets.left
+		for i = 1, #frames do
+			if frames[i]:IsShown() then
+				bucket[#bucket + 1] = { f = frames[i], size = size, gap = gap }
 			end
 		end
 	end
 
-	local defItems = {}
-	if defensiveFrames and NS.db and NS.db.defensivesEnabled then
-		for i = 1, #defensiveFrames do
-			if defensiveFrames[i]:IsShown() then
-				defItems[#defItems + 1] = { f = defensiveFrames[i], size = defSize, gap = defGap }
-			end
+	collect(trinketFrames, NS.db.trinketEnabled, NS.db.trinketSize or 36, NS.db.trinketSpacing or 6, NS.db.trinketPosition or "above")
+	collect(defensiveFrames, NS.db.defensivesEnabled, NS.db.defensiveSize or 32, NS.db.defensiveSpacing or 4, NS.db.defensivePosition or "left")
+	collect(gapCloserFrames, NS.db.gapCloserEnabled, NS.db.gapCloserSize or 36, NS.db.gapCloserSpacing or 4, NS.db.gapCloserPosition or "above")
+
+	for i = 1, #STACK_SIDES do
+		local side = STACK_SIDES[i]
+		if #buckets[side] > 0 then
+			PositionCompanionGroup(buckets[side], side)
 		end
 	end
-
-	if trinketPos == defPos then
-		-- Same side: merge into one combined stack (trinkets then defensives).
-		local combined = {}
-		for _, item in ipairs(trinketItems) do combined[#combined + 1] = item end
-		for _, item in ipairs(defItems)     do combined[#combined + 1] = item end
-		if #combined > 0 then
-			PositionCompanionGroup(combined, trinketPos)
-		end
-	else
-		if #trinketItems > 0 then
-			PositionCompanionGroup(trinketItems, trinketPos)
-		end
-		if #defItems > 0 then
-			PositionCompanionGroup(defItems, defPos)
-		end
-	end
-end
-
--- Legacy name used by trinket layout paths.
-local function ReanchorTrinkets()
-	NS.RelayoutCompanionAnchorsIfNeeded()
 end
 
 function NS.InvalidateCompanionLayout()
@@ -2160,7 +2744,7 @@ local function ComputeCompanionLayoutSig()
 	if not frame or not NS.db then
 		return ""
 	end
-	local qv, tv, dv = 0, 0, 0
+	local qv, tv, dv, gv = 0, 0, 0, 0
 	if queueFrames and NS.db.queueEnabled then
 		for i = 1, #queueFrames do
 			if queueFrames[i]:IsShown() then
@@ -2182,16 +2766,30 @@ local function ComputeCompanionLayoutSig()
 			end
 		end
 	end
+	if gapCloserFrames and NS.db.gapCloserEnabled then
+		for i = 1, #gapCloserFrames do
+			if gapCloserFrames[i]:IsShown() then
+				gv = gv + 1
+			end
+		end
+	end
+	-- queueAlignment / queueLayoutDirection / every *Position are STRINGS — they need %s.
+	-- (queueAlignment rode a %d before, which errors in stock Lua 5.1 and, where the
+	-- runtime tolerates it, made "left"/"right" hash the same so flipping alignment never
+	-- forced a relayout.) Count the %s vs %d against the arg list before touching this.
 	return string_format(
-		"%d:%s:%d:%d:%d:%d:%s:%s:%s:%s:%d:%d:%d:%d:%d:%d:%d",
+		"%d:%d:%s:%d:%d:%d:%d:%d:%s:%s:%s:%s:%s:%s:%d:%d:%d:%d:%d:%d:%d",
 		NS.db.interruptEnabled and 1 or 0,
+		NS.db.sootheEnabled and 1 or 0,
 		NS.db.interruptPosition or "right",
 		NS.db.buttonSize or 80,
 		tv,
 		dv,
+		gv,
 		qv,
 		NS.db.trinketPosition or "above",
 		NS.db.defensivePosition or "left",
+		NS.db.gapCloserPosition or "above",
 		NS.db.queuePosition or "below",
 		NS.db.queueLayoutDirection or "horizontal",
 		NS.db.queueAlignment or "left",
@@ -2200,7 +2798,8 @@ local function ComputeCompanionLayoutSig()
 		NS.db.trinketSize or 36,
 		NS.db.trinketSpacing or 4,
 		NS.db.defensiveSize or 32,
-		NS.db.defensiveSpacing or 4
+		NS.db.defensiveSpacing or 4,
+		NS.db.gapCloserSize or 36
 	)
 end
 
@@ -2222,14 +2821,6 @@ function NS.RelayoutCompanionAnchorsIfNeeded()
 	end
 	lastCompanionLayoutSig = sig
 	NS.RelayoutCompanionAnchors()
-end
-
-local function ReanchorQueueIfNeeded()
-	NS.RelayoutCompanionAnchorsIfNeeded()
-end
-
-local function ReanchorLeftStackIfNeeded()
-	NS.RelayoutCompanionAnchorsIfNeeded()
 end
 
 -- Sizing pass (settings/layout only, not per tick) so the trinket-size slider and
@@ -2666,12 +3257,218 @@ function NS.UpdateDefensiveRegistration()
 	NS.UpdateDefensives()
 end
 
+-- ---------------------------------------------------------------------------
+-- Gap closer companion
+-- ---------------------------------------------------------------------------
+-- One icon that surfaces the highest-priority movement spell while the target sits
+-- beyond melee. Reuses the shared companion icon/skin/glow. Melee detection rides on
+-- the Range module (LibRangeCheck band); the curated per-spec list is the same kind of
+-- spell list as the defensives. Secret-safe: readiness comes from the NeverSecret
+-- action-slot isActive, and out-of-range is only ever a POSITIVE false (nil/secret pass).
+
+-- Cheap readiness probe (no swipe render): true = ready, false = on cooldown,
+-- nil = unknown (off-bar / no data). Mirrors the interrupt/trinket resolution order.
+local function GapCloserReadiness(spellID)
+	local slot = ResolveActionSlot(spellID)
+	if slot and C_ActionBar_GetActionCooldown then
+		local info = C_ActionBar_GetActionCooldown(slot)
+		if info and info.isActive ~= nil and not (issecretvalue and issecretvalue(info.isActive)) then
+			return not info.isActive
+		end
+	end
+	return nil
+end
+
+-- True unless the spell is CONFIRMED out of its own range to the target (nil/secret
+-- pass — a self-cast mover like Sprint has no target range and must not be filtered).
+local function GapCloserInRange(spellID)
+	if not C_Spell_IsSpellInRange then
+		return true
+	end
+	local r = C_Spell_IsSpellInRange(spellID, "target")
+	if issecretvalue and issecretvalue(r) then
+		return true
+	end
+	return r ~= false
+end
+
+-- Don't double up: if Blizzard is already suggesting this mover on the main button,
+-- the gap-closer icon would just echo it. Compare the candidate (and its talent/proc
+-- display form) against the main suggestion, secret-safe via SpellIDChanged (false =
+-- same). A secret current-suggestion never false-skips a plain candidate — SpellIDChanged
+-- reports "changed" across a secret/plain boundary, so we keep it.
+local function GapCloserIsCurrentSuggestion(sid)
+	local cur = frame and frame.button and frame.button.spellID
+	if cur == nil then
+		return false
+	end
+	if not SpellIDChanged(sid, cur) then
+		return true
+	end
+	local disp = NS.GetDisplaySpellID and NS.GetDisplaySpellID(sid)
+	if disp and disp ~= sid and not SpellIDChanged(disp, cur) then
+		return true
+	end
+	return false
+end
+
+-- Pick the mover to show: first ready + in-range + known entry wins; if none are ready
+-- we still surface the first known + in-range one (dimmed later) so the player sees the
+-- gap closer is coming. Skips whatever the main button already shows. Returns a spellID
+-- from the list, or nil.
+local function SelectGapCloserSpell()
+	local list = NS.GetSpecGapCloserList and NS.GetSpecGapCloserList()
+	if not list or #list == 0 then
+		return nil
+	end
+	local fallback
+	for i = 1, #list do
+		local sid = list[i]
+		if sid and sid > 0 and (not NS.IsSpellKnown or NS.IsSpellKnown(sid))
+			and not GapCloserIsCurrentSuggestion(sid) and GapCloserInRange(sid) then
+			if GapCloserReadiness(sid) ~= false then
+				return sid -- ready or unknown-readiness: good enough to suggest now
+			end
+			fallback = fallback or sid -- on cooldown; remember in case nothing's ready
+		end
+	end
+	return fallback
+end
+
+local function UpdateGapCloserIcon(f, spellID)
+	if not spellID then
+		f.spellID = nil
+		f.cooldown:Clear()
+		f.cooldown:Hide()
+		SetGlowShown(f, false)
+		f:Hide()
+		return
+	end
+
+	local changed = SpellIDChanged(f.spellID, spellID)
+	f.spellID = spellID
+	if changed and C_Spell_GetSpellTexture then
+		f.icon:SetTexture(C_Spell_GetSpellTexture(spellID))
+	end
+
+	local readiness = RenderCooldownReadiness(f.cooldown, spellID)
+	local onCd = readiness == false
+	if NS.db.rangeColoring then
+		ApplyActionState(f, spellID)
+	else
+		f.icon:SetVertexColor(1, 1, 1)
+		f.icon:SetDesaturated(false)
+	end
+
+	SetGlowShown(f, NS.db.gapCloserGlow and readiness == true)
+	f:SetAlpha(onCd and DEFENSIVE_DIM or 1)
+	f:Show()
+end
+
+local function EnsureGapCloserFrames()
+	if gapCloserFrames then
+		return gapCloserFrames
+	end
+	gapCloserFrames = {}
+	local size = (NS.db and NS.db.gapCloserSize) or 36
+	for i = 1, (NS.MAX_GAPCLOSER_SLOTS or 1) do
+		local f = BuildCompanionIcon(frame, size)
+		f.isGapCloser = true
+
+		SetupCompanionTooltip(f,
+			function()
+				return CompanionSpellTooltipTitle(f.spellID, "Gap closer")
+			end,
+			function()
+				local sid = f.spellID
+				if not sid then return "" end
+				local ready = GapCloserReadiness(sid)
+				if ready == true then return "Ready" end
+				if ready == false then return "On cooldown" end
+				return "Close the distance"
+			end
+		)
+
+		gapCloserFrames[i] = f
+	end
+	return gapCloserFrames
+end
+
+function NS.LayoutGapClosers()
+	if not gapCloserFrames then
+		return
+	end
+	local size = NS.db.gapCloserSize or 36
+	for i = 1, #gapCloserFrames do
+		local f = gapCloserFrames[i]
+		f:SetSize(size, size)
+		LayoutCompanionCooldown(f, size)
+		ApplyGlowStyle(f)
+		ApplyCompanionCooldownNumbers(f)
+		if NS.db.strata then
+			f:SetFrameStrata(NS.db.strata)
+		end
+	end
+	lastCompanionLayoutSig = nil
+end
+
+function NS.UpdateGapClosers()
+	local function hideAll()
+		if gapCloserFrames then
+			for i = 1, #gapCloserFrames do
+				gapCloserFrames[i]:Hide()
+			end
+		end
+	end
+
+	if not NS.db or not NS.db.gapCloserEnabled or not frame or not frame:IsVisible() then
+		return hideAll()
+	end
+	if NS.db.gapCloserCombatOnly and not NS.UnitAffectingCombat("player") then
+		return hideAll()
+	end
+	-- No hostile target => nothing to close on. Range module also guards this, but the
+	-- explicit check keeps us from holding a stale icon after the target dies/clears.
+	if not NS.UnitExists("target") or not NS.UnitCanAttack("player", "target") then
+		gapCloserHideAfter = 0
+		return hideAll()
+	end
+
+	local beyond = NS.IsTargetBeyondMelee and NS.IsTargetBeyondMelee()
+	local now = NS.GetTime and NS.GetTime() or 0
+	if beyond then
+		-- Hold the icon a beat after returning to melee so crossing the boundary
+		-- doesn't strobe it (LibRangeCheck reports a band, and we poll it per tick).
+		gapCloserHideAfter = now + 0.4
+	elseif gapCloserHideAfter == 0 or now > gapCloserHideAfter then
+		return hideAll()
+	end
+
+	local spellID = SelectGapCloserSpell()
+	if not spellID then
+		return hideAll()
+	end
+
+	local frames = EnsureGapCloserFrames()
+	UpdateGapCloserIcon(frames[1], spellID)
+	for i = 2, #frames do
+		frames[i]:Hide()
+	end
+end
+
+-- Nothing to register — the gap closer rides the shared tick (no per-event trigger like
+-- the defensive UNIT_HEALTH). This exists so the toggle/load path can call the same
+-- Update*Registration shape as every other companion instead of special-casing it.
+function NS.UpdateGapCloserRegistration()
+	NS.UpdateGapClosers()
+end
+
 -- Sizes/positions the companion widgets. Called from UpdateLayout via NS late-bind,
 -- so it can live here (after EnsureInterruptFrame) without forward-declaration churn.
 function NS.LayoutCompanions()
 	local size = NS.db.buttonSize or 80
 
-	if NS.db.interruptEnabled then
+	if CompanionSlotNeedsInterruptChrome() then
 		local f = EnsureInterruptFrame()
 		f:SetSize(size, size)
 		LayoutCompanionCooldown(f, size)
@@ -2680,8 +3477,15 @@ function NS.LayoutCompanions()
 		if NS.db.strata then
 			f:SetFrameStrata(NS.db.strata)
 		end
+		if NS.db.sootheEnabled and sootheSpellID then
+			EnsureSootheCue(f)
+			ApplySootheSpellChrome(sootheCue)
+		elseif sootheCue and not NS.db.sootheEnabled then
+			HideSootheCue()
+		end
 	elseif interruptFrame then
 		interruptFrame:Hide()
+		HideSootheCue()
 	end
 
 	-- Create the counter/range readout up front when their feature is on (mirroring
@@ -2731,6 +3535,15 @@ function NS.LayoutCompanions()
 	elseif defensiveFrames then
 		for i = 1, #defensiveFrames do
 			defensiveFrames[i]:Hide()
+		end
+	end
+
+	if NS.db.gapCloserEnabled then
+		EnsureGapCloserFrames()
+		NS.LayoutGapClosers()
+	elseif gapCloserFrames then
+		for i = 1, #gapCloserFrames do
+			gapCloserFrames[i]:Hide()
 		end
 	end
 
@@ -3032,12 +3845,15 @@ local function UpdateButton(b, spellID)
 		end
 	end
 
-	if NS.db.showKeybind then
+	-- Keep the cached hotkey text around whenever it's needed for DISPLAY (showKeybind)
+	-- OR for the key-press flash matcher — otherwise the flash has nothing to compare a
+	-- press against when the visible keybind is turned off.
+	if NS.db.showKeybind or NS.db.flashOnKeyPress then
 		-- Refetch when the spell changes or cache was cleared (e.g. showKeybind toggled off).
 		if spellChanged or b._hotkeyText == nil then
 			b._hotkeyText = NS.GetKeyBindForSpellID(spellID) or ""
 		end
-		local text = b._hotkeyText or ""
+		local text = (NS.db.showKeybind and b._hotkeyText) or ""
 		b.hotkey:SetText(text)
 		b.hotkey:SetShown(text ~= "")
 	else
@@ -3054,8 +3870,14 @@ local function UpdateButton(b, spellID)
 	-- so a near-transparent button doesn't flash a full-strength shimmer.
 	local visibleEnough = (NS.frame:GetAlpha() or 1) > 0.5
 	if NS.db.glowEnabled and visibleEnough then
-		SetGlowShown(b, IsSpellGlowing(spellID))
+		-- Debounced so a one-tick handoff to an off-proc spell doesn't blink the glow
+		-- off-and-back (which would replay LibCustomGlow's bright intro). See
+		-- SetGlowShownStable.
+		SetGlowShownStable(b, IsSpellGlowing(spellID), GetTime())
 	else
+		-- Setting turned off or button faded out: an intentional, immediate change —
+		-- no proc-handoff smoothing, and clear any in-flight settle hold.
+		b._glowOffPendingAt = nil
 		SetGlowShown(b, false)
 	end
 
@@ -3087,7 +3909,7 @@ function NS.UpdateCooldownsOnly()
 			end
 		end
 	end
-	if NS.db.interruptEnabled and interruptFrame and interruptFrame:IsShown() then
+	if (NS.db.interruptEnabled or NS.db.sootheEnabled) and interruptFrame and interruptFrame:IsShown() then
 		NS.UpdateInterrupt()
 	end
 	if NS.db.trinketEnabled and trinketFrames then
@@ -3157,7 +3979,7 @@ function NS.UpdateNow()
 		NS.UpdateQueue(spellID)
 	end
 
-	if NS.db.interruptEnabled then
+	if NS.db.interruptEnabled or NS.db.sootheEnabled then
 		NS.UpdateInterrupt()
 	end
 	if NS.db.trinketEnabled then
@@ -3165,6 +3987,9 @@ function NS.UpdateNow()
 	end
 	if NS.db.defensivesEnabled then
 		NS.UpdateDefensives()
+	end
+	if NS.db.gapCloserEnabled then
+		NS.UpdateGapClosers()
 	end
 	NS.RelayoutCompanionAnchorsIfNeeded()
 
@@ -3249,9 +4074,12 @@ local function DelayedUpdateKeybindings()
 	end
 	allTimer = NS.C_Timer_After(0.2, function()
 		NS.ReadKeybindings()
-		-- Spec/talent/spellbook may have changed the active interrupt; re-detect.
+		-- Spec/talent/spellbook may have changed the active interrupt / soothe; re-detect.
 		if NS.db and NS.db.interruptEnabled and NS.DetectInterruptSpell then
 			NS.DetectInterruptSpell()
+		end
+		if NS.db and NS.db.sootheEnabled and NS.DetectSootheSpell then
+			NS.DetectSootheSpell()
 		end
 		-- Spec changes can alter the per-spec defensive threshold, which controls
 		-- whether UNIT_HEALTH is registered. Re-evaluate on every spec/keybind rebuild.
@@ -3294,6 +4122,8 @@ local function OnAddonLoaded(name)
 
 	-- Restore saved frame position if available (or use LibEditMode if loaded).
 	local LEM = LibStub and LibStub("LibEditMode", true)
+	-- Stash it so the plain-drag OnDragStop can sync into the active LEM layout.
+	NS.LibEditMode = LEM
 	if LEM then
 		local function onPositionChanged(frameObj, layoutName, point, x, y)
 			if not NS.db.layouts then
@@ -3337,8 +4167,12 @@ local function OnAddonLoaded(name)
 		LEM:AddFrame(frame, onPositionChanged, defaultPosition)
 	else
 		if NS.db.framePoint then
+			-- Restore with the point as both anchor and relative point against UIParent,
+			-- matching how OnDragStop now saves it (point + x + y only). This round-trips
+			-- cleanly; the old frameRelPoint form could apply the saved offsets against a
+			-- mismatched relative point and shift the frame on reload.
 			frame:ClearAllPoints()
-			frame:SetPoint(NS.db.framePoint, NS.UIParent, NS.db.frameRelPoint, NS.db.frameX, NS.db.frameY)
+			frame:SetPoint(NS.db.framePoint, NS.UIParent, NS.db.framePoint, NS.db.frameX, NS.db.frameY)
 		end
 	end
 
@@ -3350,6 +4184,8 @@ local function OnAddonLoaded(name)
 	NS.UpdateNameplateRegistration()
 	NS.UpdateTrinketRegistration()
 	NS.UpdateDefensiveRegistration()
+	NS.UpdateGapCloserRegistration()
+	NS.UpdateKeyPressFlash()
 
 	if NS.UpdateCooldownEventRegistration then
 		NS.UpdateCooldownEventRegistration()
@@ -3441,20 +4277,23 @@ local eventHandlers = {
 		NS.UpdateNow()
 	end,
 	-- Target change drives visibility (HasTarget/TargetInCombat) and re-probes the
-	-- target's in-progress cast for the interrupt indicator.
+	-- target's in-progress cast / soothe auras for the interrupt companion slot.
 	PLAYER_TARGET_CHANGED = function()
 		NS.UpdateVisibility()
-		if NS.db and NS.db.interruptEnabled then
-			PollInterruptUnit("target")
+		if NS.db and (NS.db.interruptEnabled or NS.db.sootheEnabled) then
+			if NS.db.interruptEnabled then
+				PollInterruptUnit("target")
+			end
 			NS.UpdateInterrupt()
 		end
 	end,
 
-	-- Focus swap re-probes the focus's in-progress cast (registered only while the
-	-- interrupt watches focus/auto).
+	-- Focus swap re-probes focus cast / soothe (registered while interruptUnit is focus/auto).
 	PLAYER_FOCUS_CHANGED = function()
-		if NS.db and NS.db.interruptEnabled then
-			PollInterruptUnit("focus")
+		if NS.db and (NS.db.interruptEnabled or NS.db.sootheEnabled) then
+			if NS.db.interruptEnabled then
+				PollInterruptUnit("focus")
+			end
 			NS.UpdateInterrupt()
 		end
 	end,
@@ -3465,6 +4304,9 @@ local eventHandlers = {
 	UNIT_SPELLCAST_STOP = OnTargetCastStop,
 	UNIT_SPELLCAST_CHANNEL_STOP = OnTargetCastStop,
 	UNIT_SPELLCAST_INTERRUPTED = OnTargetCastStop,
+
+	-- Soothe: enrage auras on watched unit (registered only while sootheEnabled).
+	UNIT_AURA = NS.OnSootheUnitAura,
 
 	-- Nameplate counter (registered only while enabled). The plate set only changes
 	-- here, so this is where we recount; the per-tick path reads the cached count.

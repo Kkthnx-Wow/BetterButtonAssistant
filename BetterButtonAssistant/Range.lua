@@ -18,9 +18,8 @@ local _, NS = ...
 --     range and retry the rest on a C_Timer.After loop (no OnUpdate polling) with
 --     an attempt cap, rebuilding the sorted list as more items resolve.
 --   * GetTargetRange is the only hot-path entry; it does a log2(n) binary search
---     over a tiny presorted array and bails out on secret/!attackable up front.
--- Secret-value notes: IsItemInRange can be secret in combat; a secret result
---   can't be compared, so we treat it as "no data" and stop (returns nil).
+--     over a tiny presorted array and bails out when the unit isn't attackable.
+-- IsItemInRange: SecretArguments only in Resources 12.0.7 — return is plain.
 -- ---------------------------------------------------------------------
 
 local Range = {}
@@ -33,7 +32,6 @@ local C_Timer_After = NS.C_Timer_After
 local UnitExists = NS.UnitExists
 local UnitIsDead = NS.UnitIsDead
 local UnitCanAttack = NS.UnitCanAttack
-local issecretvalue = NS.issecretvalue
 local ipairs = NS.ipairs
 local pairs = NS.pairs
 local math_floor = NS.math_floor
@@ -188,10 +186,7 @@ function Range.GetRange(unit)
 	while lo <= hi do
 		local mid = math_floor((lo + hi) / 2)
 		local inRange = C_Item_IsItemInRange(list[mid].itemID, unit)
-		-- A secret result can't be compared; abandon the estimate rather than guess.
-		if issecretvalue and issecretvalue(inRange) then
-			return nil
-		end
+		-- IsItemInRange: SecretArguments only — return is plain (Resources 12.0.7).
 		if inRange then
 			bestIdx = mid
 			hi = mid - 1

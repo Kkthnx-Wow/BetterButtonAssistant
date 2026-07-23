@@ -229,9 +229,8 @@ function NS.GetSpecSpellRangeList()
 end
 
 -- Whether the target is within range of any spell in the spec's range list.
--- Returns true / false / nil (nil = no list, no usable info, or all secret), so
--- callers can show a neutral state when we genuinely can't tell. Secret-safe:
--- a secret IsSpellInRange result is never compared, just skipped.
+-- Returns true / false / nil (nil = no list or no usable info).
+-- IsSpellInRange: SecretArguments only — return is plain (Resources 12.0.7).
 function NS.IsTargetInSpecRange()
 	if not C_Spell_IsSpellInRange then
 		return nil
@@ -244,12 +243,10 @@ function NS.IsTargetInSpecRange()
 	local sawInfo = false
 	for i = 1, #list do
 		local inRange = C_Spell_IsSpellInRange(list[i], "target")
-		if not (issecretvalue and issecretvalue(inRange)) then
-			if inRange == true then
-				return true
-			elseif inRange == false then
-				sawInfo = true
-			end
+		if inRange == true then
+			return true
+		elseif inRange == false then
+			sawInfo = true
 		end
 	end
 
@@ -413,6 +410,9 @@ function NS.ReadKeybindings(event)
 	end
 	if NS.SpecDefensiveCache then
 		NS.wipe(NS.SpecDefensiveCache)
+	end
+	if NS.SpecGapCloserCache then
+		NS.wipe(NS.SpecGapCloserCache)
 	end
 
 	local slotsUsed = {}
@@ -930,6 +930,44 @@ function NS.ShouldSuggestDefensive(spellID)
 	return true
 end
 
+-- Parsed per-spec gap-closer spell list (comma-separated IDs in Advanced settings).
+function NS.GetSpecGapCloserList()
+	local specKey = NS.GetSpecKey()
+	if not specKey then
+		return nil
+	end
+
+	local cache = NS.SpecGapCloserCache
+	local cached = cache[specKey]
+	if cached then
+		return cached
+	end
+
+	local list = {}
+	local cfg = NS.GetSpecConfig(specKey)
+	local raw = cfg and cfg.gapCloserSpellList
+	if NS.ParseSpellIDList then
+		list = NS.ParseSpellIDList(raw)
+	end
+
+	cache[specKey] = list
+	return list
+end
+
+-- True when the current target sits beyond melee reach, so a gap closer is worth
+-- surfacing. Reads the Range module's yard band (LibRangeCheck, item fallback). A nil
+-- band means "can't measure" — we fail SAFE (return false) so we never nag with a gap
+-- closer when the distance is actually unknown. minR is the band's lower bound, so
+-- minR >= meleeYards means the target is definitely at/past melee, not straddling it.
+function NS.IsTargetBeyondMelee()
+	local yards = (NS.db and NS.db.gapCloserMeleeYards) or 5
+	if not NS.Range or not NS.Range.GetTargetRange then
+		return false
+	end
+	local minR = NS.Range.GetTargetRange()
+	return minR ~= nil and minR >= yards
+end
+
 -- ---------------------------------------------------------------------
 -- Action state (range / usability) – ported from tullaRange
 --
@@ -957,19 +995,11 @@ function NS.GetActionState(spellID, unit)
 	local outOfRange = false
 	if C_Spell_IsSpellInRange then
 		local inRange = C_Spell_IsSpellInRange(spellID, unit)
-		-- A secret range result can't be compared; treat it as "no info".
-		if not (issecretvalue and issecretvalue(inRange)) then
-			outOfRange = inRange == false
-		end
+		-- Explicit false only — nil means "no valid range check".
+		outOfRange = inRange == false
 	end
 
-	-- Midnight can return secret booleans for usability in combat. Branching on a
-	-- secret boolean errors, so when usability is secret we skip the usable/oom/
-	-- unusable buckets and fall back to the plain "normal" tint (range still works).
-	if issecretvalue and (issecretvalue(isUsable) or issecretvalue(notEnoughMana)) then
-		return "normal", true, false, outOfRange
-	end
-
+	-- IsSpellUsable: SecretArguments only — returns are plain (Resources 12.0.7).
 	local state
 	if isUsable then
 		state = outOfRange and "oor" or "normal"

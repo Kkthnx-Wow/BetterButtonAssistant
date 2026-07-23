@@ -1,0 +1,208 @@
+---
+description: "[Superseded by wow-addon-research-hub.mdc §4] Patch 12.0.7 guide — full copy still in this file"
+alwaysApply: false
+---
+
+# WoW Patch 12.0.7 — Developer Guide (Midnight: Revelations)
+
+> **Interface Version:** `120007` | **Build:** `68182` (Jun 12 2026) | **Prior retail:** 12.0.5 / `120005`
+> **Local FrameXML dump:** `C:\Program Files (x86)\World of Warcraft\_retail_\Resources 12.0.7`
+> **Wiki diff:** [Patch 12.0.7/API changes](https://warcraft.wiki.gg/wiki/Patch_12.0.7/API_changes)
+
+This documents **12.0.7 deltas** on top of Midnight (12.0.0+). Secret-value fundamentals are unchanged — see `wow-midnight-secret-values-guide.mdc`.
+
+---
+
+## 1. NexEnhance config — current status
+
+| Item | Status | Notes |
+|------|--------|-------|
+| `NexEnhance.toc` `## Interface:` | **OK** | Already lists `120005, 120007`. No change required for 12.0.7 load. |
+| `C.Client.interface` | **Runtime** | Comes from `GetBuildInfo()` — will read `120007` on 12.0.7 clients. |
+| Midnight Secret guards | **OK** | Use `F.IsSecret` only on **docs-tagged** APIs (see `wow-midnight-secret-values-guide.mdc`). |
+| Slug shadow regression | **Done** | Stats, Clock, QueueTimer, ItemLevel, Location, Minimap volume/queue, AFKCam, Inspect ilvl use `F.CreatePlainFS`. QuestNavigation ETA copies `DistanceText` shadow (PlainFS duplicate misaligns on 3D arrow). |
+| Deprecated globals | **Done** | Migrated to `C_PartyInfo.IsGUIDInGroup` and `C_BattleNet.InviteFriend`. |
+
+**No mandatory config/SavedVariables schema change for 12.0.7.**
+
+---
+
+## 2. TOC & addon metadata
+
+- **Interface bump:** `120005` → **`120007`** for addons targeting Revelations live.
+- **Per-directive TOC conditionals (new):** directives can carry predicates, e.g.
+  `## Dep: SomeAddon [AllowLoadGameType classic]`
+- NexEnhance does not need this yet (retail-only).
+
+---
+
+## 3. Secret values & restricted APIs (12.0.7 changes)
+
+### Unit-token APIs — errors → nil
+
+APIs that reject certain unit tokens (`UnitGUID`, aura queries, PvP-restricted health/power, etc.) **no longer throw Lua errors** for unsupported tokens. They return **`nil` or another safe default**. Guard with `if result then` instead of assuming errors mean “bad token”.
+
+### Chat messaging lockdown relaxed (event predicates)
+
+These chat events **lost** the `SecretInChatMessagingLockdown` predicate — payload text is **less likely to be Secret** in instances/raids than in 12.0.5:
+
+- `CHAT_MSG_LOOT`, `CHAT_MSG_MONEY`, `CHAT_MSG_CURRENCY`
+- `CHAT_MSG_COMBAT_*` (faction, honor, misc, XP)
+- `CHAT_MSG_FILTERED`, `CHAT_MSG_RESTRICTED`
+
+**Keep `F.IsSecret(msg)` guards** in Chat Filter and chat modules — other predicates still apply, and Blizzard may re-tighten.
+
+### New `Enum.SecretAspect` values
+
+- **`ButtonState`** — `Button:GetButtonState`, `IsEnabled`, `SetButtonState`, `SetEnabled` can return/accept Secrets when marked.
+- **`ScrollOffset`** — `ScrollFrame:Get/SetHorizontalScroll`, `Get/SetVerticalScroll` participate in Secret aspects.
+
+**Design impact:** avoid driving layout logic from scroll positions on frames that received Secret scroll values; isolate Secret-receiving scroll frames.
+
+### New preconditions (API docs)
+
+Notable additions in `SecretPredicatesDocumentation.lua`:
+
+- `RequiresFontStringTextAccess` — blocks tainted reads when FontString **Text** aspect is secret.
+- `RequiresDeclassifiedUnitIdentity` / `RequiresUnitIdentityAccess` — unit identity must be accessible.
+
+---
+
+## 4. Money & tooltips
+
+Blizzard migrated internal money display away from `MoneyFrame`/`SetTooltipMoney` arithmetic:
+
+- **`GameTooltip_AddMoneyLine(tooltip, copper)`** — preferred for tooltip money lines.
+- **`MoneyFormatterUtil.FormatMoney(copper, config)`** — atlas-based formatting for display.
+
+**NexEnhance:** Prefer `GameTooltip_AddMoneyLine` for coin lines. `GetMoney()` has **no** `SecretReturns` in PlayerScript docs (12.0.7) — do not add speculative combat secret guards around gold display.
+
+---
+
+## 5. New APIs worth knowing (12.0.7)
+
+| API | Use case |
+|-----|----------|
+| `C_DurationUtil.CreateDurationTextBinding()` | Bind a `DurationObject` to a `FontString` with auto-updating countdown text (Secret-safe timers). |
+| `C_DurationUtil.CreateManualClock()` | Manual duration clock objects. |
+| `C_UIFileAsset.IsKnownFile(path)` | Validate texture/font paths before `SetTexture`/`SetFont`. |
+| `C_UIFileAsset.GetFileID(path)` | Resolve file ID or nil. |
+| `C_PartyInfo.IsGUIDInGroup(guid, category)` | Replaces global `IsGUIDInGroup`. |
+| `C_BattleNet.InviteFriend(gameAccountID)` | Replaces `BNInviteFriend`. |
+| `C_MerchantFrame.GetMerchantCurrencies()` | Replaces `GetMerchantCurrencies`. |
+| `GetEventCPUUsage` / `GetFunctionCPUUsage` / `GetScriptCPUUsage` | Profiling restored for addons. |
+| `C_Container.CalculateTotalNumberOfFreeBagSlots()` | Bag space helper. |
+
+### Removed widget APIs (Minimap)
+
+Do **not** call these — removed in 12.0.7:
+
+`Minimap:SetBlipTexture`, `SetCorpsePOIArrowTexture`, `SetIconTexture`, `SetPOIArrowTexture`, `SetPlayerTexture`, `SetStaticPOIArrowTexture`
+
+NexEnhance Minimap module does not use them.
+
+### Typo fix
+
+`SecondsFormatterAbbrevation` → **`SecondsFormatterAbbreviation`** (enum rename). Update any direct enum references.
+
+---
+
+## 6. Font / Slug rendering (12.0.7 visual regression)
+
+**Observed on 12.0.7:** `FontString:GetShadowOffset()` may still return `1, -1`, but **Slug-rendered shadows draw flush on glyphs** — shadow looks missing. Toggling `UseSlug` does not restore the old look.
+
+**NexEnhance pattern (implemented):**
+
+```lua
+local fs = F.CreatePlainFS(parent, 12, "Text")
+F.SetPlainText(fs, "updated")
+-- or F.SetPlainFormattedText(fs, "%d ms", latency)
+```
+
+**Migrated to `F.CreatePlainFS` (or intentional exception):**
+
+- `Modules/DataText/Stats.lua`, `Time.lua`, `Location.lua`
+- `Modules/Miscellaneous/QueueTimer.lua`, `AFKCam.lua`
+- `Modules/Inventory/ItemLevel.lua`
+- `Modules/Maps/Minimap.lua` (volume + queue timer)
+- `Modules/Skins/CharacterFrames.lua` (inspect average ilvl; character ilvl no longer forces shadow offset)
+
+**Intentional native shadow (not PlainFS):**
+
+- `Modules/Skins/QuestNavigation.lua` — world-anchored 3D ETA text; copies Blizzard `DistanceText` shadow on `BACKGROUND` layer to avoid PlainFS ghosting.
+
+**Still using `F.CreateFS` (OUTLINE, zero engine shadow — OK on 12.0.7):**
+
+- Tooltip bars, RareAlert, Animation flash text, ExpRep bar label, Guild overlay, chat counter, Extra Quest Button hotkey/count, ColorPicker labels, TradeTargetInfo, Buff Reminder "Lack" label.
+
+`SetFont` now validates font asset + height — invalid flags produce clearer errors (`RequiresValidFontAsset`, `RequiresValidFontHeight`).
+
+---
+
+## 7. Deprecated globals (12.0.7)
+
+Deprecated shims live in `Blizzard_Deprecated*` and only load when **`loadDeprecationFallbacks`** is enabled. Plan to migrate before fallbacks are removed.
+
+| Old | New | NexEnhance usage |
+|-----|-----|------------------|
+| `IsGUIDInGroup` | `C_PartyInfo.IsGUIDInGroup` | ~~`ChatFilter.lua`~~ migrated |
+| `BNInviteFriend` | `C_BattleNet.InviteFriend` | ~~`Chat.lua`~~ migrated |
+| `GetMerchantCurrencies` | `C_MerchantFrame.GetMerchantCurrencies` | — |
+| Party/ready-check globals | `C_PartyInfo.*` | — |
+| `C_ClickBindings.MakeModifiers` | `MakeModifiers` | — |
+| `C_Spell.GetMawPowerBorderAtlasBySpellID` | `C_Spell.GetMawPowerRarityInfoBySpellID` | — |
+
+---
+
+## 8. Other behaviour notes
+
+- **`SimulateMouse*`** — no longer taints when mouse focus is valid (non-forbidden, non-protected in combat, etc.).
+- **`ENCOUNTER_END`** — extra payload: `encounterUnitStatus` tables (`creatureID`, `creatureName`, `remainingHealthPercent`).
+- **`C_ScenarioInfo.GetUnitCriteriaProgressValues`** — returns **0–1**, not 0–100.
+- **Mythic+ history APIs** — return `CalendarTime` instead of `MythicPlusDate`.
+- **Scrollbox + Secrets** — Blizzard fixed several secret-value issues in scrollbox-displayed regions (Settings lists benefit).
+- **Combat log** — Blizzard notes improved pet/summon/environment logging (addon CLEU remains removed).
+
+---
+
+## 9. NexEnhance migration checklist (12.0.7)
+
+### Must do (before deprecation fallbacks go away)
+
+- [x] `ChatFilter.lua`: `IsGUIDInGroup` → `C_PartyInfo.IsGUIDInGroup`
+- [x] `Chat.lua`: `BNInviteFriend` → `C_BattleNet.InviteFriend`
+
+### Should do (quality / visuals)
+
+- [x] Migrate remaining `SetShadowOffset` UI to `F.CreatePlainFS` where shadow readability matters.
+- [x] `DurationTextBinding` evaluated — **not used** for LFG Queue Timer (client-side non-secret countdown; API expects `DurationObject` from aura/cast paths).
+
+### Already done
+
+- [x] TOC lists `120007`
+- [x] Secret guards aligned with Resources tags (not speculative money/XP paths)
+- [x] Stats & Clock Slug shadow workaround
+- [x] No CLEU / removed Minimap texture setters
+- [x] Tooltip secret-safe paths (no backdrop width math on secret frames; health via AbbreviateNumbers)
+
+### Test matrix on 12.0.7
+
+- [ ] `/reload` on 12.0.7 — addon loads, no TOC warning
+- [ ] Combat + instance: Chat Filter, CharacterInfo gold, tooltips — no secret arithmetic errors
+- [ ] Minimap Stats/Clock shadow visible
+- [ ] BN invite-from-chat still works after API migration
+- [ ] Settings keyword multiline boxes scroll/edit/commit correctly (ScrollFrame Secret aspect isolation)
+
+---
+
+## 10. Research sources (local)
+
+Primary paths under `Resources 12.0.7`:
+
+- `Blizzard_APIDocumentationGenerated/` — full API + Secret predicate tables
+- `Blizzard_Deprecated/Deprecated_12_0_7.lua` — 12.0.7 deprecations
+- `Blizzard_DeprecatedPartyInfo/`, `Blizzard_DeprecatedBattleNet/`
+- `Blizzard_GameTooltip/Mainline/GameTooltip.lua` — `GameTooltip_AddMoneyLine`
+- `Blizzard_MoneyFrame/Mainline/MoneyFrame.lua` — MoneyFormatter migration
+
+Re-audit when **`120008`** ships: diff `Resources` folder, update this rule + `NexEnhance.toc` interface line.

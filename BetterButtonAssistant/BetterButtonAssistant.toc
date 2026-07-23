@@ -33,5 +33,4 @@ Constants.lua
 Functions.lua
 Range.lua
 Config.lua
-Modules\Internal.lua
 BetterButtonAssistant.lua

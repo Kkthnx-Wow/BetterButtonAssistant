@@ -105,6 +105,10 @@ NS.GetPhysicalScreenSize = GetPhysicalScreenSize
 -- resolution are static/player-owned; nameplate tokens + attackability are public.
 NS.C_SpellBook_IsSpellInSpellBook = C_SpellBook and C_SpellBook.IsSpellInSpellBook
 NS.C_NamePlate = C_NamePlate
+-- Soothe / enrage cue: DispelType color curve sink (NeverSecret auraInstanceID + secret alpha).
+NS.C_UnitAuras = C_UnitAuras
+NS.C_CurveUtil = C_CurveUtil
+NS.CreateColor = CreateColor
 
 -- Range module (item-distance estimate). Item info/load are static data; item
 -- range checks against a unit can be secret in combat (guarded at the call site).
@@ -143,9 +147,40 @@ NS.INTERRUPT_SPELLS = {
 	351338, -- Quell (Evoker)
 }
 
+-- Enrage-dispel ("soothe") abilities. Ordered; first known usable entry wins.
+-- `requires` = talent spell IDs — any one known unlocks the soothe (JustAC /
+-- SpellEffect Dispel+Enrage). Overlay on the interrupt companion via
+-- C_UnitAuras.GetAuraDispelTypeColor (DispelType 9); never branch on enrage.
+NS.SOOTHE_SPELLS = {
+	{ id = 2908 }, -- Soothe (Druid)
+	{ id = 19801 }, -- Tranquilizing Shot (Hunter)
+	{ id = 5938 }, -- Shiv (Rogue)
+	{ id = 115078, requires = { 457389, 450432, 287599 } }, -- Paralysis + Pressure Points
+	{ id = 406971, requires = { 374346 } }, -- Oppressing Roar + Overawe
+}
+
+-- HELPFUL auras scanned for DispelType-9 OR (secret alphas can't fold into one).
+NS.SOOTHE_MAX_AURA_SLOTS = 5
+
 -- Per-spell pooled-power-type memo (which power a spell pools on, or false for
 -- none). Wiped with the other spell caches on bar/binding/form/spec changes.
 NS.PoolPowerCache = {}
+
+-- Key-press flash feedback. CreateKeyChordStringUsingMetaKeyState builds the canonical
+-- chord string ("ALT-CTRL-SHIFT-KEY", Blizzard's own binding order — see
+-- Blizzard_SharedXML/BindingUtil.lua) so a pressed key normalizes to the exact same
+-- string our stored binds came from. IsMouseButtonDown lets us catch mouse-button
+-- presses, which never reach OnKeyDown.
+NS.CreateKeyChordStringUsingMetaKeyState = CreateKeyChordStringUsingMetaKeyState
+NS.IsMouseButtonDown = IsMouseButtonDown
+-- Skip the flash while an edit box owns the keyboard (chat, macro editor, search boxes)
+-- so typing a key that happens to match the suggestion's bind doesn't blink the button.
+NS.GetCurrentKeyBoardFocus = GetCurrentKeyBoardFocus
+
+-- Gap-closer eligibility: IsSpellKnown is form-independent (unlike IsSpellAvailable,
+-- which rejects a known-but-not-instantly-castable mover), so it's the right "does the
+-- player actually have this" gate for the curated list.
+NS.IsSpellKnown = IsSpellKnown
 
 -- Tooltip on hover, and optional Masque skinning.
 NS.GameTooltip = GameTooltip
@@ -185,17 +220,25 @@ NS.SpecDefaults = {
 	-- passes (threshold 0 = always when ready).
 	defensiveSpellList = "",
 	defensiveHealthThreshold = 0, -- percent; 0 disables the health gate
+	-- Per-spec gap closers (comma-separated spell IDs). Shown as a companion icon while
+	-- the target sits beyond melee range; first known + ready + in-range entry wins.
+	-- Curated per spec by the player (drag movement spells in), like the defensive list.
+	gapCloserSpellList = "",
 }
 
 -- Per-spec parsed spell-range list memo (specKey -> { spellID, ... }). Wiped in
 -- NS.ReadKeybindings since talents/spec changes can alter the active spec key.
 NS.SpecSpellRangeCache = {}
 NS.SpecDefensiveCache = {}
+NS.SpecGapCloserCache = {}
 NS.TrinketBlacklistCache = {}
 
 -- Max companion slots (pool size at creation; actual visible count comes from settings).
 NS.MAX_QUEUE_SLOTS = 5
 NS.MAX_DEFENSIVE_SLOTS = 4
+-- Gap closer shows one icon at a time (the highest-priority ready mover), so a single
+-- frame is all we ever need — kept as a constant for symmetry with the other companions.
+NS.MAX_GAPCLOSER_SLOTS = 1
 
 -- Glow color presets
 NS.GlowColorPresets = {
@@ -255,6 +298,10 @@ NS.defaults = {
 	-- cast/channel up and your interrupt is ready. Secret interruptible flags do not
 	-- drive the glow; alpha still routes through SetAlphaFromBoolean.
 	interruptGlow = true,
+	-- Enrage cleanse overlay on the interrupt companion slot (JustAC-style).
+	-- When the watched unit has a DispelType-9 buff and you have a soothe, a green
+	-- cue draws above the kick (soothe visually wins). Uses GetAuraDispelTypeColor.
+	sootheEnabled = false,
 	-- Gap (in pixels) between the main button's right edge and the interrupt icon.
 	interruptSpacing = 4,
 
@@ -354,6 +401,24 @@ NS.defaults = {
 	defensiveGlow = true,
 	defensiveGlowColor = "green",
 	defensiveCombatOnly = false,
+
+	-- Gap closer: per-spec list (Advanced) surfaced as a single companion icon when the
+	-- target is past melee. Off by default; the list is empty until the player fills it.
+	gapCloserEnabled = false,
+	gapCloserSize = 36,
+	gapCloserSpacing = 4,
+	gapCloserPosition = "above",
+	gapCloserGlow = true,
+	gapCloserGlowColor = "blue",
+	gapCloserCombatOnly = false,
+	-- Target counts as "out of melee" beyond this many yards (LibRangeCheck min band).
+	-- 5yd is the standard melee reach; kept configurable for hunters/edge specs.
+	gapCloserMeleeYards = 5,
+
+	-- Key-press flash: pulse the main button when the pressed key matches the current
+	-- suggestion's keybind. Pure input feedback — no secret values, no combat cost when
+	-- the detector is idle. Default on; it only fires on a confirmed match.
+	flashOnKeyPress = true,
 
 	updateRate = 0.12,
 	updateRateOOC = 0.25, -- slower polling out of combat to cut idle CPU

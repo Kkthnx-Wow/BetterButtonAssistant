@@ -1,0 +1,119 @@
+---
+description: Reference library — patterns from Inomena, HydraUI, EllesmereUI, AllTheThings, Peterodox, KkthnxUI Resources. Read before porting features or auditing Midnight UI paths.
+alwaysApply: false
+---
+
+# WoW Addon — Reference Library (Ecosystem)
+
+Living synthesis of studied third-party addons. **Read this before** porting UI
+frameworks, unit-frame logic, CDM patterns, or lifecycle helpers into any
+Kkthnx-ecosystem addon.
+
+| Source | Local path | Role |
+|--------|------------|------|
+| **KkthnxUI Resources** | `$KKRESOURCES` → `Desktop\KkthnxUI Resources` | NDui, ElvUI, Ellesmere, Hydra, Peterodox, ATT — **primary UI study tree** |
+| **Inomena** | `$REF\Inomena-master` | p3lim personal UI (Dashi + oUF); Midnight curves/durations |
+| **HydraUI** | `$REF\HydraUI` or `$KKRESOURCES\HydraUI` | Full UI; DataText registry (display-only Midnight) |
+| **EllesmereUI** | `$REF\EllesmereUI Resources` | Modular Midnight suite; oUF fork, CDM, secrets |
+| **AllTheThings** | `$REF\AllTheThings` | Scale/event/defer patterns (not data model) |
+| **Peterodox** | `$REF\Peterodox AddOns & Blizzard Resources` | Plumber, DialogueUI, Narcissus |
+
+**Deep UI study:** `wow-kkthnxui-resources-guide.mdc` (full folder catalog).  
+**DataText (FPS/Friends/Guild):** `wow-datatext-reference.mdc`.
+
+**API truth:** `$RESOURCES` (`GlobalAPI.lua`, `Events.lua`, `Blizzard_APIDocumentationGenerated/`).
+
+**Cross-refs:** `wow-addon-shared-patterns.mdc`, `wow-addon-research-hub.mdc` §3–§5.  
+**Reference implementations:** `$ADDONS\NexEnhance\Core\Engine.lua`, `Functions.lua`, `DataLoad.lua`.
+
+---
+
+## 1. What each codebase is (and is not)
+
+| Addon | What it is | Good for our addons | Do not treat as |
+|-------|------------|---------------------|-----------------|
+| **Inomena** | Zero-options personal UI; code-as-config | DurationObject cooldowns, `PixelPerfect`, combat `Defer`, one-shot event queues | Module framework or settings model |
+| **HydraUI** | ElvUI-family monolith; custom GUI + profiles | Sparse defaults, style bundles, mover strings, combat-deferred `SetParent` | Midnight combat-data reference (no secret guards) |
+| **EllesmereUI** | 20-addon suite, oUF fork, CDM hooks | Secret-safe health/aura/castbar/CDM, visibility bus, weak-table frame metadata | Something to merge wholesale (8k–12k line files) |
+| **AllTheThings** | Collection DB encyclopedia | Deferred event register, single-flight callbacks, runners, combat queue | Static DB, inverted indexes, login refresh pipeline |
+| **Peterodox** | QoL + dialogue + character UI | Zone modules, addon-loaded deferral, async data-load batch, DB inherit/repair | Global namespace (`PlumberGlobals`, `Narci`) |
+
+---
+
+## 2. Patterns already in NexEnhance (copy from there)
+
+| Pattern | NexEnhance location | Also in |
+|---------|---------------------|---------|
+| Private `ns` namespace | `Core/Engine.lua` | Bagforge, MountForge, LatencyGuard, Cap20 `NS` |
+| Central event dispatcher + tombstone unregister | `Core/Engine.lua` | ATT (simpler), EUI Lite |
+| `TrackEvent` / `UnregisterModuleEventHandles` | `Core/Engine.lua` | Bagforge Engine (if mirrored) |
+| `F.Debounce`, `F.CreatePool` | `Core/Functions.lua` | Plumber/ATT |
+| Callback bus | `Engine.lua` | Plumber/DialogueUI |
+| Secret helpers, `F.SafeUnitIsUnit` | `Core/Functions.lua` | Copy bootstrap from hub §2 |
+| `F.CreatePlainFS` (12.0.7 shadows) | `Core/Functions.lua` | Any addon with small HUD text |
+| `RequestQuestData` / item / spell loaders | `Core/DataLoad.lua` | MountForge, AroundTheWorld async needs |
+| `CreateZoneTrigger` | `Core/ZoneTrigger.lua` | Map-only QoL |
+| Plugin API | `Core/Plugins.lua` | Bagforge `Bagforge.API` |
+
+---
+
+## 3. Top adoptions (prioritized backlog)
+
+### P0 — Midnight / 12.0.7 UI
+
+| # | Pattern | Source | Apply in |
+|---|---------|--------|----------|
+| 1 | DurationObject cooldowns | Inomena; EUI ActionBars | Cooldown icons (KkthnxUI, BetterButtonAssistant, Cap20) |
+| 2 | Heal prediction calculator | EUI oUF | Unit frame addons only |
+| 3 | Boolean → visual without reads | Inomena; EUI auras | Nameplates, buff indicators |
+| 4 | Zero-duration aura mask | EUI nameplates | Quest/aura indicators |
+| 5 | `C_Secrets.CanCompareUnitTokens` | Inomena | **Done in NexEnhance** — port `F.SafeUnitIsUnit` elsewhere |
+
+### P1 — Engine / lifecycle
+
+| # | Pattern | Source | Apply in |
+|---|---------|--------|----------|
+| 6 | `RegisterAddOnLoadedCallback("Blizzard_*")` | Plumber | **Done NexEnhance** — Bagforge bank hooks, KkthnxUI skins |
+| 7 | Zone-triggered modules | Plumber Dreamseed | **Done NexEnhance** — world-event addons |
+| 8 | Async quest/item/spell batch | Plumber + DialogueUI | **Done NexEnhance** — ATW, MountForge data enrichment |
+| 9 | Post-loading-screen signal | Plumber | **Done NexEnhance** |
+| 10 | Deferred `RegisterEvent` until ready | ATT `OnReady` | Settings mid-session |
+
+### P2 — Settings / profiles
+
+| # | Pattern | Source | Apply in |
+|---|---------|--------|----------|
+| 11–15 | Sparse SV, inherit/repair, style bundles | Hydra, DialogueUI, EUI | KkthnxUI profiles, Cap20 Config |
+
+### P3 — Architecture polish
+
+| # | Pattern | Source | Apply in |
+|---|---------|--------|----------|
+| 16–20 | Visibility bus, runners, TransitionAPI | EUI, ATT, Narcissus | Large UIs (KkthnxUI, Bagforge) |
+
+---
+
+## 4–10. Deep notes, cheat sheet, anti-patterns
+
+Full per-source notes (Inomena, Hydra §4.2, Ellesmere CDM, ATT runners, Peterodox LOD):
+**`wow-kkthnxui-resources-guide.mdc`** and NexEnhance **`nexenhance-addon-reference-library.mdc`** (extended copy).
+
+**Quick Midnight cheat sheet:**
+
+```
+Health:     calculator + SetValue — no hp/max arithmetic in Lua
+Cooldown:   DurationObject → SetCooldownFromDurationObject
+Compare:    C_Secrets.CanCompareUnitTokens before UnitIsUnit
+Text:       AbbreviateNumbers → SetText (no format on secrets)
+Frame meta: weak tables — never frame._customKey on Blizzard widgets
+```
+
+---
+
+## Research session log
+
+| Date | Scope |
+|------|-------|
+| 2026-06-27 | Inomena, HydraUI, EllesmereUI, ATT, Peterodox — ecosystem port |
+| 2026-07-07 | **KkthnxUI Resources** full UI study → `wow-kkthnxui-resources-guide.mdc` |
+| 2026-07-07 | DataText audit (ElvUI/NDui/Hydra) → `wow-datatext-reference.mdc`; UI audit → shared-patterns §9 |

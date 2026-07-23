@@ -1,0 +1,116 @@
+---
+description: Engineering patterns learned from Peterodox's addons (Plumber, DialogueUI, Narcissus) and how they map onto NexEnhance's framework. Use when writing/refactoring modules, framework code, performance, animation, pooling, secret-value, or settings work.
+globs: **/*.lua
+alwaysApply: false
+---
+
+# Peterodox Patterns (Plumber / DialogueUI / Narcissus)
+
+Notes distilled from studying Peterodox's three addons. NexEnhance already
+implements most of this toolkit — the point of this rule is (a) to keep using
+the shared helpers instead of re-rolling them per module, and (b) to list the
+few gaps still worth closing. Prefer the existing `ns`/`F` helper to anything
+new; only add infrastructure once a real caller needs it (no preemptive pools).
+
+## What we already have — use it, don't reinvent
+
+| Need | Use this | Do NOT |
+|---|---|---|
+| Module def / lifecycle | `ns:NewModule`, `OnInitialize`/`OnEnable`/`OnSettingChanged` | per-file event frames |
+| Game events | `self:RegisterEvent` / `ns:RegisterEvent` (one shared frame) | `CreateFrame("Frame")` per module |
+| Cross-module signals | `ns:RegisterCallback` / `ns:TriggerCallback` (owner-method form) | hard module references |
+| Debounce an event storm | `F.Debounce(delay, func)` | hand-rolled `C_Timer` flags |
+| Recycle frames/rows/tables | `F.CreatePool(creator, onRemoved, onAcquired)` | `CreateFrame` in a refresh loop |
+| Bounded link/id memo | `F.CacheSet(cache, key, value, limit)` | unbounded session caches |
+| Secret guards | `F.IsSecret`/`F.NotSecret`/`F.CanAccessValue`/`F.IsSecretUnit` | raw compare/arith on combat data |
+| Defaults merge | `ns:RegisterDefaults` + `F.CopyDefaults` | metatable default proxies |
+| One-shot tutorial nudge | `F.ShowHelpTip(owner, key, text, opts)` | bespoke tutorial frames |
+
+The engine's signal bus and event dispatcher are **mid-dispatch safe**
+(tombstoned slots) — a callback may unregister itself or others while firing.
+Keep that property if you touch `Engine.lua`.
+
+## Core convergent patterns across all three addons
+
+1. **One global, everything on the namespace.** `local _, addon = ...`; attach
+   `API`, `L`, services to it. NexEnhance = `ns` + the single `_G.NexEnhance`.
+   Their broad globals (`Narci`, `NarciAPI`, `PlumberGlobals`) are the one thing
+   NOT to copy.
+2. **DB writes are signals.** `SetDBValue(key, v)` always fires
+   `SettingChanged.<key>`. NexEnhance mirrors this via the options panel +
+   `OnSettingChanged`/`TriggerCallback`. Keep settings reactive; avoid `/reload`.
+3. **Defaults merge by key AND type.** All three reset a saved value when
+   `type(saved) ~= type(default)` (repairs schema drift). `F.CopyDefaults`
+   does this (nil-fill + type-repair); keys absent from defaults are preserved.
+4. **Coalesce bursty work onto one OnUpdate.** The signature Peterodox idiom:
+   ```lua
+   function EL:Queue(x)
+       self.queue[x] = true
+       self.t = 0
+       self:SetScript("OnUpdate", self.OnUpdate)   -- self-arming
+   end
+   function EL:OnUpdate(elapsed)
+       self.t = self.t + elapsed
+       if self.t > THRESHOLD then
+           self:SetScript("OnUpdate", nil)         -- self-disarming
+           -- drain self.queue once
+       end
+   end
+   ```
+   Use for: dedup login/zone bursts, batch many `UNIT_*`/`BAG_UPDATE` fires into
+   one refresh, defer work out of a fragile Blizzard callback. For simple cases
+   `F.Debounce` or `C_Timer.After(0, fn)` is enough; reach for the self-arming
+   OnUpdate when you need per-frame accumulation or a dirty-set drain.
+5. **Swap a function pointer on setting change**, don't branch every frame:
+   ```lua
+   ns:RegisterCallback("SettingChanged.x", function(v) Getter = v and A or B end)
+   -- hot path just calls Getter(...) with no per-call setting check
+   ```
+6. **File-scope local caching** of every hot global / `C_*` method. Especially in
+   tooltip, bag, nameplate, aura, scroll, and OnUpdate paths.
+7. **Object pools + virtualized lists.** Pool create/remove/onAcquire live next
+   to the owning frame. For long lists (changelog, logs, settings) only
+   materialize visible rows; release offscreen ones. `F.CreatePool` covers the
+   pool half today.
+8. **Secret discipline (Midnight 12.0).** Guard BEFORE you parse/compare:
+   - `if F.CanNotAccessValue(guid) then return end` before `string.match`.
+   - Route secret strings straight to `SetText` (don't format/concat/length them).
+   - Skip the math entirely (`SetText("N/A")` / early return) when an operand is
+     secret, rather than fighting taint. Even frame geometry (`GetLeft()`) can be
+     secret once secret anchors propagate — guard tooltip/anchor comparisons too.
+9. **Centralize API churn.** Peterodox isolates version differences in
+   `APITransition_*` adapters and ID-based workarounds in one provider file, each
+   with a comment explaining the observed bug/patch. Do the same here.
+10. **Lazy, deferred setup.** Build expensive UI on first open, not at load.
+    `C_Timer.After(0, fn)` to step off a fragile init stack. Register
+    addon-loaded callbacks that also handle the already-loaded case (we do this
+    for LoD Blizzard frames).
+
+## Gaps worth closing in NexEnhance (do when a caller needs it)
+
+- **Multi-arg secret guard:** `F.CanAccessValues(...)` returning false if ANY
+  argument is inaccessible — for guarding a comparison where both sides must be
+  readable (tooltip geometry, two unit reads). Mirrors `Secret_CanAccessValues`.
+- **Math/easing helpers** *(only if an animation needs them)*: `F.Clamp`,
+  `F.Lerp`, `F.Saturate`, `F.DeltaLerp(a, b, blend, elapsed)` (frame-rate-aware),
+  and a tiny `F.Easing` table (`linear`, `outSine`, `outQuart`). Replaces ad-hoc
+  per-frame interpolation in minimap pulse / fades.
+- **Shared fade driver** *(only if >1 module hand-rolls fades)*: one OnUpdate
+  animating all registered alpha fades, like Plumber/Narcissus's FadeFrame,
+  instead of N independent OnUpdate handlers.
+- **Throttle (leading/rate-limited)** to complement trailing `F.Debounce`: run at
+  most once per interval — for 10–30Hz UI refreshes driven by spammy events.
+
+## Anti-patterns seen in their code — do not copy
+
+- Broad public globals (`Narci`, `NarciAPI`, …). We keep one.
+- `EnumerateActive()` / `GetActiveObjects()` that allocate a new table per call —
+  iterate the live array or pass a callback in hot paths.
+- Replacing a `{}` for pool reset in hot paths — `wipe()` instead.
+- Unregister-less callback registries (Narcissus) — ours keeps owner unregister.
+- Forced `collectgarbage("collect")` after init — release references, let WoW GC.
+- 3000-line god utility files (`NarciAPI.lua`) — keep `F` split by concern.
+- Unregistering Blizzard frame events / copying FrameXML — last resort only, and
+  only with a comment explaining the taint reason (their `GameTooltip_InsertFrame`
+  copy is the right way to document such a copy).
+```

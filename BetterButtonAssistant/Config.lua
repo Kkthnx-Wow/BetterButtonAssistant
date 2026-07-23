@@ -55,6 +55,9 @@ end
 local function fmtNum(v)
 	return tostring(v)
 end
+local function fmtYd(v)
+	return v .. " yd"
+end
 
 -- ---------------------------------------------------------------------
 -- Settings Registration (Modern UI)
@@ -109,6 +112,17 @@ local function InvalidateDefensiveList()
 	end
 	if NS.UpdateDefensives then
 		NS.UpdateDefensives()
+	elseif NS.UpdateNow then
+		NS.UpdateNow()
+	end
+end
+
+local function InvalidateGapCloserList()
+	if NS.SpecGapCloserCache then
+		NS.wipe(NS.SpecGapCloserCache)
+	end
+	if NS.UpdateGapClosers then
+		NS.UpdateGapClosers()
 	elseif NS.UpdateNow then
 		NS.UpdateNow()
 	end
@@ -537,6 +551,9 @@ RefreshAdvancedCanvas = function(canvas)
 	if canvas.defensiveEditor then
 		canvas.defensiveEditor:SetSpellList((cfg and cfg.defensiveSpellList) or "")
 	end
+	if canvas.gapCloserEditor then
+		canvas.gapCloserEditor:SetSpellList((cfg and cfg.gapCloserSpellList) or "")
+	end
 	if canvas.trinketBlacklistEditor then
 		canvas.trinketBlacklistEditor:SetSpellList((NS.db and NS.db.trinketBlacklist) or "")
 	end
@@ -611,7 +628,7 @@ local function RegisterAdvancedCanvas(category)
 
 	-- ─── Moving Override ──────────────────────────────────────────────────────
 
-	local movHdr, movNote = Section(div0, -10,
+	local _, movNote = Section(div0, -10,
 		"MOVING OVERRIDE",
 		"Replace cast-time suggestions with an instant fallback while you are moving. Instant suggestions are kept as-is.")
 
@@ -712,9 +729,30 @@ local function RegisterAdvancedCanvas(category)
 
 	local div3 = Divider(threshLabel, -14)
 
+	-- ─── Gap Closer ───────────────────────────────────────────────────────────
+
+	local _, gapNote = Section(div3, -10,
+		"GAP CLOSER  ·  Per Spec",
+		"Movement spells shown one at a time (top = highest priority) whenever the target is beyond melee range. Only known, ready, in-range spells are surfaced. Enable the Gap Closer companion under Companions.")
+
+	local gapAddLabel = content:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+	gapAddLabel:SetPoint("TOPLEFT", gapNote, "BOTTOMLEFT", 0, -10)
+	gapAddLabel:SetText("Gap Closer Spell IDs:")
+
+	canvas.gapCloserEditor = CreateSpellListEditor(
+		content, 560,
+		"gapCloserSpellList", InvalidateGapCloserList,
+		"Empty: drag or enter movement spell IDs for this spec.",
+		nil, NS.ValidateSpellID
+	)
+	canvas.gapCloserEditor.canvas = canvas
+	canvas.gapCloserEditor:SetPoint("TOPLEFT", gapAddLabel, "BOTTOMLEFT", 0, -6)
+
+	local div3b = Divider(canvas.gapCloserEditor, -8)
+
 	-- ─── Trinket Blacklist ────────────────────────────────────────────────────
 
-	local _, blNote = Section(div3, -10,
+	local _, blNote = Section(div3b, -10,
 		"TRINKET BLACKLIST  ·  Account-wide",
 		"Item IDs to hide from the Trinket Tracker — useful for passive trinkets, teleports, or utility items you don't want cluttering the companion. Drag a trinket here to add it.")
 
@@ -750,6 +788,7 @@ local function RegisterAdvancedCanvas(category)
 			NS.db.specSettings[specKey] = nil
 			InvalidateRangeList()
 			InvalidateDefensiveList()
+			InvalidateGapCloserList()
 			RefreshAdvancedCanvas(canvas)
 		end
 	end)
@@ -929,6 +968,11 @@ function NS.RegisterSettings()
 	AddSectionHeader(keybindLayout, "Keybinds", "The bound key shown on the button, and its text size.")
 	AddCheckbox(keybindSubcat, "showKeybind", "Show Keybinds", true, "Show the keybind text on the button.", cbNow)
 	AddSlider(keybindSubcat, "keybindFontSize", "Keybind Font Size", 12, 6, 24, 1, "Adjust the size of the keybind text.", cbLayout, fmtPt)
+	AddCheckbox(keybindSubcat, "flashOnKeyPress", "Flash On Key Press", true, "Pulse the button when you press the key bound to the current suggestion — a quick 'yes, that one' confirmation. Works even with the keybind text hidden.", function()
+		if NS.UpdateKeyPressFlash then
+			NS.UpdateKeyPressFlash()
+		end
+	end)
 
 	AddSectionHeader(keybindLayout, "Cooldown & Cast", "The cooldown swipe and optional live cast/channel progress (including Evoker empower release).")
 	AddCheckbox(keybindSubcat, "showCooldown", "Show Cooldown", true, "Show the cooldown swipe on the suggestion (where the client allows it; Midnight may mark cooldowns secret).", function()
@@ -1042,7 +1086,7 @@ function NS.RegisterSettings()
 		return c:GetData()
 	end
 
-	AddSectionHeader(companionLayout, "Interrupt", "A companion icon that lights up when the watched unit is casting an interruptible spell and your interrupt is in range and ready.")
+	AddSectionHeader(companionLayout, "Interrupt", "A companion icon that lights up when the watched unit is casting an interruptible spell and your interrupt is in range and ready. Optional enrage-cleanse overlay draws on the same slot when soothe is available.")
 	AddCheckbox(companionSubcat, "interruptEnabled", "Interrupt Indicator", false, "Show a companion icon (right of the button) that lights up when the watched unit is casting an interruptible spell and your interrupt is in range and ready.", function()
 		if NS.UpdateInterruptRegistration then
 			NS.UpdateInterruptRegistration()
@@ -1065,6 +1109,14 @@ function NS.RegisterSettings()
 	AddCheckbox(companionSubcat, "interruptGlow", "Interrupt: Kick Now Glow", true, "Show a proc-style glow while the watched unit is casting or channeling and your interrupt is ready. Hides only when we can confirm the cast is not interruptible.", function()
 		if NS.UpdateInterrupt then
 			NS.UpdateInterrupt()
+		end
+	end)
+	AddCheckbox(companionSubcat, "sootheEnabled", "Enrage Cleanse (Soothe)", false, "When the watched unit is enraged and you have a soothe (Soothe, Tranq Shot, Shiv, …), show a green cue on top of the interrupt icon. Enrage is detected via Blizzard's DispelType color curve (never read as a Lua boolean). Overlay wins over the kick while up.", function()
+		if NS.UpdateInterruptRegistration then
+			NS.UpdateInterruptRegistration()
+		end
+		if NS.LayoutCompanions then
+			NS.LayoutCompanions()
 		end
 	end)
 	AddSlider(companionSubcat, "interruptSpacing", "Interrupt Icon Spacing", 4, 0, 50, 1, "Gap between the main button edge and the interrupt icon.", function()
@@ -1184,6 +1236,55 @@ function NS.RegisterSettings()
 	end, fmtPx)
 	AddDropdown(companionSubcat, "trinketPosition", "Trinket Position", "above", positionOptions,
 		"Which side of the main button the trinket icons appear on. When set to the same side as Defensives, both groups stack together (trinkets closer to the button).", function()
+		if NS.LayoutCompanions then NS.LayoutCompanions() end
+	end)
+
+	AddSectionHeader(companionLayout, "Gap Closer", "A single icon that surfaces your best movement spell (configured per spec in Advanced) whenever the target sits beyond melee range — a nudge to close the distance.")
+	AddCheckbox(companionSubcat, "gapCloserEnabled", "Gap Closer", false, "Show a gap-closer icon while the target is past melee range. Add your movement spells per spec in Advanced → Gap Closer.", function()
+		if NS.UpdateGapCloserRegistration then
+			NS.UpdateGapCloserRegistration()
+		end
+		if NS.LayoutCompanions then
+			NS.LayoutCompanions()
+		end
+	end)
+	AddCheckbox(companionSubcat, "gapCloserGlow", "Gap Closer: Ready Glow", true, "Proc-style glow while the gap closer is off cooldown and ready to press.", function()
+		if NS.UpdateGapClosers then
+			NS.UpdateGapClosers()
+		end
+	end)
+	AddDropdown(companionSubcat, "gapCloserGlowColor", "Gap Closer: Glow Color", "blue", function()
+		local c = Settings.CreateControlTextContainer()
+		c:Add("gold", "Gold")
+		c:Add("green", "Green")
+		c:Add("blue", "Blue")
+		c:Add("red", "Red")
+		c:Add("purple", "Purple")
+		c:Add("white", "White (Blizzard)")
+		return c:GetData()
+	end, "Color tint of the gap-closer ready glow.", cbLayout)
+	AddCheckbox(companionSubcat, "gapCloserCombatOnly", "Gap Closer: Combat Only", false, "Only show the gap closer while you're in combat.", function()
+		if NS.UpdateGapClosers then
+			NS.UpdateGapClosers()
+		end
+	end)
+	AddSlider(companionSubcat, "gapCloserMeleeYards", "Gap Closer: Melee Range", 5, 5, 15, 1, "The target counts as 'out of melee' beyond this many yards. Raise it for specs with extra reach.", function()
+		if NS.UpdateGapClosers then
+			NS.UpdateGapClosers()
+		end
+	end, fmtYd)
+	AddSlider(companionSubcat, "gapCloserSize", "Gap Closer Icon Size", 36, 16, 64, 1, "Size (in pixels) of the gap-closer icon.", function()
+		if NS.LayoutCompanions then
+			NS.LayoutCompanions()
+		end
+	end, fmtPx)
+	AddSlider(companionSubcat, "gapCloserSpacing", "Gap Closer Icon Spacing", 4, 0, 50, 1, "Gap between the main button and the gap-closer icon.", function()
+		if NS.LayoutCompanions then
+			NS.LayoutCompanions()
+		end
+	end, fmtPx)
+	AddDropdown(companionSubcat, "gapCloserPosition", "Gap Closer Position", "above", positionOptions,
+		"Which side of the main button the gap-closer icon appears on. Shares a stack with any other group set to the same side.", function()
 		if NS.LayoutCompanions then NS.LayoutCompanions() end
 	end)
 

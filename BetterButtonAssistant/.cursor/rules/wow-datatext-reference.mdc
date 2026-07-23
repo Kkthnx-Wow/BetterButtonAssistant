@@ -1,0 +1,151 @@
+---
+description: DataText patterns — FPS/ms, Friends, Guild tooltips vs ElvUI, NDui, EllesmereUI, HydraUI (KkthnxUI Resources). Read before implementing social readouts or system stats in any addon.
+alwaysApply: false
+---
+
+# WoW Addon — DataText Reference (studied 2026-07-07)
+
+Cross-addon study notes for **FPS/latency readouts** and **Friends/Guild roster tooltips**.  
+**Worked example in this workspace:** NexEnhance `Modules/DataText/{Stats,Friends,Guild}.lua`.
+
+**Local reference trees:**
+
+| Symbol | Path |
+|--------|------|
+| `$KKRESOURCES` | `C:\Users\Administrator\Desktop\KkthnxUI Resources` |
+| `$HYDRA` | `C:\Users\Administrator\Desktop\HydraUI` (also under `$KKRESOURCES\HydraUI`) |
+
+| Source | Paths | Social / FPS |
+|--------|-------|----------------|
+| **ElvUI** | `$KKRESOURCES/ElvUI-main/.../DataTexts/` | `Friends.lua`, `Guild.lua`, `System.lua`, `DataTexts.lua` |
+| **NDui** | `$KKRESOURCES/NDui/Modules/Infobar/` | `Friends.lua`, `Guild.lua`, `System.lua`, `Core.lua` |
+| **EllesmereUI** | `$KKRESOURCES/EllesmereUIMinimap/` | Minimap FPS/MS readout |
+| **HydraUI** | `$HYDRA/Elements/DataTexts/` | `DataTexts.lua`, `Friends.lua`, `Guild.lua`, `System.lua`, `TimeLocal.lua` |
+
+**Related:** `wow-kkthnxui-resources-guide.mdc` §7–§8, `wow-addon-shared-patterns.mdc` §6–§9.
+
+---
+
+## 1. Architecture comparison
+
+| | **Tooltip + cap pattern** | **ElvUI** | **NDui** | **EllesmereUI** | **HydraUI** |
+|--|---------------------------|-----------|----------|-----------------|-------------|
+| **Placement** | Own frame or hook micro buttons | `DT:RegisterDatatext` infobar | `RegisterInfobar` bottom bar | Minimap FPS row | Own anchors on chat/minimap strips |
+| **Tooltip frame** | `GameTooltip` | `DataTextTooltip` | `GameTooltip` or scroll **panel** | Hover optional; default **none** | `GameTooltip` via `anchor:SetTooltip()` |
+| **Readout update** | 1s typical | System: `OnUpdate` 1s + `E.FPS` | Fps: 1s | FPS: **3s** option | System: **1s** |
+| **Roster UI** | Cap + SHIFT overflow | `GameTooltip` lines | **HybridScrollFrame** | N/A | Guild **30** cap; Friends uncapped |
+| **Midnight** | `IsSecret` / `NotSecret` guards | `E:NotSecretValue` | Fewer explicit guards | Weak-key side tables | **No secret guards** in tree studied |
+
+---
+
+## 2. Recommended patterns (any addon)
+
+### System / FPS / latency
+
+- **Decouple readout tick from heavy tooltip rebuild** — e.g. 1s readout, 5s memory rescan while hovered (NexEnhance Stats).
+- **`MODIFIER_STATE_CHANGED`:** register only while tooltip is shown; unregister on leave (or gate handler with `MouseIsOver`).
+- **`UpdateAddOnMemoryUsage()` is expensive** on all reference UIs — profile before “async” refactors; `C_Timer.After(0)` does not remove the cost.
+- **Hidden addon rows:** when capping listed addons, sum memory from **loaded addons beyond the cap in the same loop** — do not index into the full addon table by row number (NexEnhance 1.5.8 fix).
+- **Teardown:** clear `OnUpdate`, unregister hover events, hide frame on disable.
+
+### Friends / Guild (GameTooltip + cap)
+
+- **`dataValid` flag** — rebuild roster tables on friend/guild events; build inside `OnEnter` only when invalid (ElvUI pattern).
+- **`CHAT_MSG_SYSTEM` invalidation** — match `ERR_FRIEND_ONLINE_SS` / `ERR_FRIEND_OFFLINE_S` plain-text fragments when `FRIENDLIST_UPDATE` lags (ElvUI); guard with `IsSecret`.
+- **Overflow line** — when `totalOnline > shown`, append `+N online…` (mirror Guild cap UX).
+- **BNet grouping:** per-client headers; App/Mobile de-dup (real game client wins over App; App over Mobile).
+- **Blizzard micro buttons:** `HookScript("OnEnter")` only — respect `displayedToast`, disabled state; never `SetScript`.
+- **Guild roster refresh:** `ShowTooltip(true)` skips `GuildRoster()` on roster-driven refresh to avoid request loops.
+- **Secret guards** on `C_FriendList`, `GetGuildRosterInfo`, `CommunitiesUtil`, chat system messages.
+
+---
+
+## 3. Reference patterns (ElvUI / NDui / Hydra)
+
+### ElvUI `DT:RegisterDatatext`
+
+- Friends **`dataValid`** + **`CHAT_MSG_SYSTEM`** online/offline invalidation.
+- Friends **`PopulateBNTable`:** `hasFocus` for App/Mobile/game dedup (more cases than simple `Consider()`).
+- Guild **`GetGuildFactionData()`** rep line; timerunning atlas on rows; `maxLimit`.
+- System: global **`E.FPS`**; tooltip `slow` arg skips memory in combat; Shift+click GC.
+
+### NDui Infobar
+
+- **HybridScrollFrame** panels for 30+ rows (best for large rosters; heavier than tooltip).
+- Friends **`prevTime`:** roster recount at most every **5s** on hover.
+- **System `onUpdate` + `entered` → full `onEnter` every 1s** — **anti-pattern**.
+
+### HydraUI DataTexts
+
+- **`HydraUI:AddDataText(name, OnEnable, OnDisable, Update)`** — registry at load; bind to anchor frames.
+- **System hover = latency only** (no addon memory) — reference for optional lightweight hover mode.
+- Guild **10s OnUpdate** while hovered for roster refresh.
+
+---
+
+## 4. Scope decisions (NexEnhance product — optional elsewhere)
+
+| Item | Reference | Typical substitute without scroll panel |
+|------|-----------|----------------------------------------|
+| Scroll panel for 30+ rows | NDui `HybridScrollFrame` | `maxFriends` / `maxMembers` cap + `+N online…` |
+| Hide AFK/DND / per-client filters | ElvUI `hideAFK`, `hideWoW`, `hide<Client>` | Show all online; append AFK/DND tags to names |
+
+---
+
+## 5. Optional gaps (verify before implementing)
+
+| Item | Reference | Notes |
+|------|-----------|-------|
+| Timerunning icon on BNet WoW friends | ElvUI `TIMERUNNING_SMALL` | Cosmetic |
+| Guild timerunning / faction on rows | ElvUI + `CommunitiesUtil` | Data often available; display optional |
+| Guild rep progress | ElvUI `GetGuildFactionData` | Tooltip line |
+| Stats latency-only hover | Hydra System | Skip memory scan |
+| Stats readout 3s interval | Ellesmere | Lower CPU |
+| FPS avg/low/high on SHIFT | ElvUI `E.FPS` | Profile cost first |
+
+**Fixed in NexEnhance 1.5.8 (patterns to reuse):** hidden-memory cap total; Friends overflow + `CHAT_MSG_SYSTEM`; Guild class secret guard.
+
+---
+
+## 6. Implementation checklist
+
+- [ ] **Locales:** every user string in locale files.
+- [ ] **Secrets:** guard roster/chat/money paths before arithmetic or string ops.
+- [ ] **Teardown:** unregister events / clear `OnUpdate` on disable.
+- [ ] **Hover refresh:** throttle heavy rebuilds; never full rebuild every readout tick.
+- [ ] **Blizzard hooks:** `HookScript`, not `SetScript`.
+- [ ] **SHIFT tooltips:** scope `MODIFIER_STATE_CHANGED` to hover.
+- [ ] **Changelog** when shipping user-visible changes.
+
+---
+
+## 7. Anti-patterns (references — avoid)
+
+| Anti-pattern | Where seen |
+|--------------|------------|
+| Full tooltip rebuild every 1s while hovered | NDui `System.lua` |
+| Wrong hidden-memory index math when capping addon list | Easy to get wrong — sum in display loop |
+| Global `MODIFIER_STATE_CHANGED` without `MouseIsOver` gate | Wastes CPU (handler may still early-out) |
+| Pasting ElvUI `DT:` or NDui `B.` helpers wholesale | Adapt to your namespace + Secret guards |
+| Hydra Friends single `gameAccountInfo` only | Misses multi-client BNet accounts |
+
+---
+
+## 8. NexEnhance file map (reference impl)
+
+| Module | File | db key |
+|--------|------|--------|
+| Stats (FPS/ms) | `Modules/DataText/Stats.lua` | `datatext` |
+| Friends tooltip | `Modules/DataText/Friends.lua` | `friendsText` |
+| Guild count + tooltip | `Modules/DataText/Guild.lua` | `guildText` |
+
+---
+
+## 9. Research log
+
+| Date | Scope |
+|------|--------|
+| 2026-07-07 | ElvUI/NDui/Ellesmere/Hydra DataTexts; NexEnhance Stats/Friends/Guild audit |
+| 2026-07-07 | Promoted to shared `AddOns/.cursor/rules/wow-datatext-reference.mdc` |
+
+*Re-read when Blizzard changes friend/guild APIs or Communities roster fields.*

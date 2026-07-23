@@ -1,0 +1,3112 @@
+---
+description: Universal retail WoW addon development hub — API verification, Midnight secret values, performance, and framework patterns. Copy into any addon's .cursor/rules/ for AI context.
+alwaysApply: true
+---
+
+# WoW Addon Research Hub
+
+> **Purpose:** General-purpose reference for **any** retail WoW addon (12.x / Midnight era).  
+> Use when starting a new addon, porting to a new patch, or reviewing hot-path / secret-value safety.  
+> **Core principle:** Never guess — verify APIs in local `Resources`, cross-check reference addons, then code.
+
+### Adopting in a new addon
+
+1. Copy this file to `YourAddon/.cursor/rules/wow-addon-research-hub.mdc` (or keep one copy at `Interface/AddOns/.cursor/rules/` for a multi-addon workspace).
+2. Leave `alwaysApply: true` so Cursor loads it for that tree.
+3. Add a **thin** addon-specific rule (`youraddon-conventions.mdc`, `alwaysApply: false`, `globs: YourAddon/**`) for namespace, `.toc` load order, and module names only — **do not** duplicate §3 or §5.
+4. On patch bumps: update §4, re-verify secret guide §4 tables against Resources, bump `## Interface` in `.toc`.
+
+### Path variables (substitute on other machines)
+
+| Symbol | This machine (retail) |
+|--------|------------------------|
+| `$WOW` | `C:\Program Files (x86)\World of Warcraft\_retail_` |
+| `$ADDONS` | `$WOW\Interface\AddOns` |
+| `$RESOURCES` | `$WOW\Resources 12.0.7` (use latest `Resources *` folder beside install) |
+| `$REF` | `C:\Users\Administrator\Desktop\Misc Junk Folder` (optional reference-addon library) |
+| `$KKRESOURCES` | `C:\Users\Administrator\Desktop\KkthnxUI Resources` (NDui, ElvUI, Ellesmere, Hydra, Peterodox, ATT) |
+
+Paths below use `$RESOURCES` / `$ADDONS` / `$REF` where possible. Absolute paths are examples from this workspace.
+
+---
+
+## Table of Contents
+
+**Universal (use for any addon)**
+
+1. [Research paths & verification](#1-research-paths--verification)
+2. [Bootstrap & conventions](#2-bootstrap--conventions)
+3. [Midnight secret values (summary)](#3-midnight-secret-values-summary)
+4. [Patch 12.0.7 deltas](#4-patch-1207-deltas)
+5. [Performance & optimization — full guide](#5-performance--optimization--full-guide)
+6. [Framework patterns](#6-framework-patterns)
+7. [Comment style](#7-comment-style)
+8. [Extended guides (also on disk)](#8-extended-guides-also-on-disk)
+9. [Maintaining & distributing this hub](#9-maintaining--distributing-this-hub)
+
+**Appendices (this workspace — examples, not requirements)**
+
+- [Appendix A — Workspace addon catalog](#appendix-a--workspace-addon-catalog)
+- [Appendix B — Reference library catalog](#appendix-b--reference-library-catalog)
+- [Appendix C — Extracted research notes](#appendix-c--extracted-research-notes)
+
+---
+
+## 1. Research paths & verification
+
+### Primary Blizzard API (local Resources snapshot)
+
+| Resource | Path | Use for |
+|----------|------|---------|
+| **GlobalAPI.lua** | `$RESOURCES\GlobalAPI.lua` | Every global Lua API — if not listed, it doesn't exist or was deprecated |
+| **Events.lua** | `$RESOURCES\Events.lua` | Valid event names before `RegisterEvent` |
+| **LuaEnum.lua** | `$RESOURCES\LuaEnum.lua` | `Enum.*` — never hardcode raw integers |
+| **ScriptObjectAPI.lua** | `$RESOURCES\ScriptObjectAPI.lua` | Frame/font/curve/duration object methods |
+| **WidgetAPI.lua** | `$RESOURCES\WidgetAPI.lua` | Widget API surface (`SetAlphaFromBoolean`, etc.) |
+| **FrameXML.lua** | `$RESOURCES\FrameXML.lua` | Blizzard globals, mixins, templates |
+| **CVars.lua** | `$RESOURCES\CVars.lua` | Valid CVar names |
+| **Blizzard_APIDocumentationGenerated/** | `$RESOURCES\Blizzard_APIDocumentationGenerated\` | Per-system docs, `NeverSecret`, `SecretArguments`, predicates |
+| **Blizzard_Deprecated/** | `$RESOURCES\Blizzard_Deprecated\` | Deprecated shims (may require `loadDeprecationFallbacks`) |
+
+Live installed FrameXML: `$ADDONS\` (e.g. `Blizzard_Settings`). Use **Resources** for API truth; installed copy for runtime Blizzard addon source.
+
+### Reference addons (optional local library)
+
+| Source | Path | Study focus |
+|--------|------|-------------|
+| **EllesmereUI** | `$REF\EllesmereUI Resources` | oUF fork: auras, tags, health, castbar, dispel curves, `C_StringUtil.WrapString` |
+| **NexEnhance** | `$ADDONS\NexEnhance` | Module framework, Reminder, nameplates split, settings callbacks, Edit Mode |
+| **Peterodox — Plumber** | `$REF\..\Peterodox AddOns & Blizzard Resources\Plumber\` | Event dispatcher, pools, fade driver, zone modules, currency cache |
+| **Peterodox — DialogueUI** | `…\DialogueUI\` | DB type-repair, `InheritExistingValues` |
+| **Peterodox — Narcissus** | `…\Narcissus AddOn\` | Quality colors, atlas markup |
+| **BetterAssistant** | `$REF\BetterAssistant\` | Range check, glow, secret routing |
+| **Full catalog** | `$REF\` | [Appendix B](#appendix-b--reference-library-catalog) |
+
+### API docs CLI (Level20)
+
+Path: `$REF\Level20\` (duplicate: `$REF\..\Cap20 Resoureces 2\Level20\`).
+
+```bash
+luajit tools/blizzard_api_docs.lua show UnitName
+luajit tools/blizzard_api_docs.lua find aura
+luajit tools/blizzard_api_docs.lua systems unit
+```
+
+Reads `BlizzardInterfaceCode/.../Blizzard_APIDocumentationGenerated`. Fall back to full `BlizzardInterfaceCode` for undocumented globals and XML.
+
+**Level20 `AGENTS.md` — verified unit APIs:**
+
+| Treat as unsafe without guards | Generally safer |
+|-------------------------------|-----------------|
+| `UnitGUID`, `UnitName`, `UnitCreatureType`, `UnitHealthMax` | `UnitClassification`, `UnitCreatureFamily`, `UnitLevel`, `UnitEffectiveLevel`, `UnitIsTrivial`, `UnitCanAttack`, `UnitSelectionType` |
+
+Use ephemeral tokens (`nameplateX`, `target`, `partyN`) for live tracking.
+
+### Online
+
+| Source | URL |
+|--------|-----|
+| Warcraft Wiki | `warcraft.wiki.gg` — API pages, patch API changes |
+| Townlong-Yak FrameXML | `townlong-yak.com/framexml/live` |
+| wago.tools/db2 | DB2 tables |
+| wow-ui-source | `github.com/Gethe/wow-ui-source` |
+
+### Pre-code checklist
+
+1. API name in `GlobalAPI.lua`
+2. Event name in `Events.lua`
+3. Enum in `LuaEnum.lua`
+4. Pattern in this hub or extended guides
+5. `/reload` + `scriptErrors 1` after edits
+
+---
+
+## 2. Bootstrap & conventions
+
+Patterns every new retail addon should follow. Workspace-specific examples live in [Appendix A](#appendix-a--workspace-addon-catalog).
+
+### Namespace
+
+```lua
+local addonName, ns = ...  -- private shared table across all .lua files
+-- One optional public API: _G.MyAddon = ns  (only if other addons must call you)
+-- SavedVariables are globals by design — initialize after ADDON_LOADED
+```
+
+Never pollute `_G` with helpers, state, or per-module tables.
+
+### Secret helpers (add once in Core)
+
+```lua
+local issecretvalue = rawget(_G, "issecretvalue")
+local canaccessvalue = rawget(_G, "canaccessvalue")
+
+function ns.IsSecret(v)
+	return issecretvalue and issecretvalue(v)
+end
+
+function ns.NotSecret(v)
+	return v == nil or not ns.IsSecret(v)
+end
+
+function ns.CanAccess(v)
+	return not canaccessvalue or canaccessvalue(v)
+end
+```
+
+Full guide: `wow-midnight-secret-values-guide.mdc` (hub §3 is a short summary only).
+
+### Events
+
+| Pattern | When |
+|---------|------|
+| `RegisterEvent` + dispatch table | Zone, bag, talent, combat transitions |
+| `RegisterUnitEvent(event, handler, "player", "target")` | Health, auras, power, casts on known tokens |
+| `C_Timer.After(0, RegisterFn)` | Registering from settings UI callbacks (combat forbids mid-flight) |
+| Batch with `C_Timer.After(0, …)` or dirty-set + OnUpdate | `UNIT_AURA` bursts in raids |
+
+Split **global** vs **unit-scoped** registration — do not use `RegisterEvent("UNIT_HEALTH")` without a unit filter when a unit API exists.
+
+### Module skeleton
+
+```lua
+local _, ns = ...
+local L = ns.L  -- if localized
+
+local Mod = {}  -- or ns:NewModule("Name") if your framework provides it
+
+function Mod:OnEnable()
+	-- Register events here, not at file load
+end
+
+ns.MyFeature = Mod
+```
+
+Initialize on `ADDON_LOADED` (addon name match) → `PLAYER_LOGIN` for character data. See [§5 — Initialization](#2-addon-architecture-and-file-organization).
+
+### SavedVariables
+
+- Declare in `.toc`; merge defaults after `ADDON_LOADED`; migrate schema with a version field before `CopyDefaults`.
+- Store IDs and user intent — not re-queryable spell/item tables.
+
+### New-addon `.cursor` layout
+
+```
+YourAddon/
+  .cursor/rules/
+    wow-addon-research-hub.mdc      # synced from AddOns/.cursor/rules/
+    wow-addon-shared-patterns.mdc   # event contracts, teardown, async load
+    wow-addon-reference-library.mdc # third-party study backlog
+    wow-midnight-secret-values-guide.mdc   # canonical secret guide (hub §3 points here)
+    wow-patch-12-0-7-guide.mdc
+    wow-addon-optimization-guide.mdc
+    youraddon-conventions.mdc       # thin: namespace, toc order (alwaysApply: false)
+```
+
+Run `AddOns/.cursor/sync-addon-rules.ps1` to refresh shared copies. See `AddOns/.cursor/README.md`.
+
+### Pre-ship checklist (any addon)
+
+- [ ] `## Interface` in `.toc` matches target patch
+- [ ] APIs exist in `$RESOURCES\GlobalAPI.lua`; events in `Events.lua`
+- [ ] No reliance on `CombatLogGetCurrentEventInfo` for addon logic (12.0+)
+- [ ] Secret guards only where Resources tags the API (identity / health / chat lockdown / aura durations) — no speculative XP/money/loot-timer guards
+- [ ] Hot paths: file-scope local aliases, no tables/strings in OnUpdate
+- [ ] `/reload` clean with `/console scriptErrors 1`
+
+---
+
+## 3. Midnight secret values (summary)
+
+> **Full guide:** `wow-midnight-secret-values-guide.mdc` (docs-driven; verified against Resources 12.0.7).  
+> **Do not re-inline** that guide here — one source of truth, sync with `sync-addon-rules.ps1`.
+
+### Core rule
+
+Secrets are **API-tagged and predicate-gated**, not “anything combat-related.”  
+If `$RESOURCES\Blizzard_APIDocumentationGenerated\` has **no** secret tag on an API, write normal Lua — do not sprinkle `issecretvalue`.
+
+### Doc tags (read these)
+
+| Tag | Meaning |
+|-----|---------|
+| `SecretReturns = true` | Return is secret when restrictions exist |
+| `SecretWhenX = true` | Secret only under predicate X |
+| `ConditionalSecret` on a field | That return field may be secret |
+| `NeverSecret` | Explicitly plain |
+| `SecretArguments` only | Accepts secrets as **args** — does **not** make returns secret |
+| *(no tags)* | Not secret — no guard |
+
+Predicates: `SecretPredicatesDocumentation.lua`. Runtime: `C_Secrets.Should*` / `CanCompareUnitTokens` / `HasSecretRestrictions`.
+
+### Decision tree
+
+1. Open the API in Resources → no tag → normal code.
+2. `SecretArguments` only → normal code on returns.
+3. Tagged + display only → pass to widget / DurationObject / ColorCurve (no branch).
+4. Tagged + logic needed → `issecretvalue` then degrade gracefully.
+5. Unit identity / comparison → `C_Secrets` / `F.SafeUnitIsUnit` / `F.IsSecretUnit`.
+6. Secret booleans from widgets → `F.BooleanIsTrue` / boolean widget APIs.
+
+### Quick truth table (12.0.7 — re-verify on dump bump)
+
+| API | Secret? |
+|-----|---------|
+| `UnitHealth` / absorbs / health % | Yes (`SecretReturns`) |
+| `UnitHealthMax` | Conditional (`SecretWhenUnitHealthMaxRestricted`) |
+| `UnitName` / `UnitGUID` / `UnitCreatureType` | Conditional (`SecretWhenUnitIdentityRestricted`) |
+| `UnitThreatSituation` / `GetRaidTargetIndex` / `UnitInRange` | Yes / conditional (see full guide) |
+| Chat / LFG / `UnitIsAFK` (`SecretInChatMessagingLockdown`) | Conditional |
+| Aura fields / `C_Spell.GetSpellCooldown` | Conditional (aura/cooldown predicates) |
+| `UnitClass` → `className` only | `ConditionalSecret` — prefer `classFilename` |
+| `UnitXP` / `UnitHonor` / `GetXPExhaustion` | **No** — do not over-guard |
+| `GetMoney` | **No** `SecretReturns` in PlayerScript docs |
+| `UnitLevel` / `UnitIsPlayer` / quest `numRequired` | **No** (SecretArguments only or untagged fields) |
+| `C_Navigation.GetDistance` / `C_Item.GetItemInfo` | **No** |
+| `C_Loot.GetLootRollDuration` | **No** |
+
+Full keep/prune tables: `wow-midnight-secret-values-guide.mdc` §4.
+
+### Helpers (once per addon)
+
+```lua
+function ns.IsSecret(v) return issecretvalue and issecretvalue(v) end
+function ns.NotSecret(v) return v == nil or not ns.IsSecret(v) end
+```
+
+NexEnhance: `F.IsSecret`, `F.SafeUnitIsUnit`, `F.BooleanIsTrue` in `Core/Functions.lua`.
+
+### CLEU
+
+`COMBAT_LOG_EVENT_UNFILTERED` is removed for addons — use unit events + `C_UnitAuras` (with aura predicates). Separate from Secret Values.
+
+### Anti-patterns
+
+- Speculative `IsSecret` on untagged APIs (XP, honor, friend roster fields, loot timers)
+- `pcall` as the primary guard
+- “In combat ⇒ everything secret”
+- Re-copying Alpha MoneyFrame folklore without re-checking Resources
+
+## 4. Patch 12.0.7 deltas
+
+> Full audit: `NexEnhance/.cursor/rules/wow-patch-12-0-7-guide.mdc`
+
+| Topic | Change |
+|-------|--------|
+| **Interface** | `120007` (build 68182) |
+| **Unit APIs** | Unsupported tokens → `nil` (not Lua errors) |
+| **Chat events** | Some lost `SecretInChatMessagingLockdown` — still guard with `IsSecret(msg)` |
+| **Enum.SecretAspect** | `ButtonState`, `ScrollOffset` — don't drive layout from secret scroll positions |
+| **Money tooltips** | Prefer `GameTooltip_AddMoneyLine` / `MoneyFormatterUtil` |
+| **New APIs** | `C_DurationUtil.CreateDurationTextBinding`, `C_PartyInfo.IsGUIDInGroup`, `C_BattleNet.InviteFriend`, `C_Container.CalculateTotalNumberOfFreeBagSlots`, CPU profiling restored |
+| **Removed** | Minimap `Set*Texture` setters; `CombatLogGetCurrentEventInfo` for addons |
+| **Slug shadows** | `CreatePlainFS` / `F.CreatePlainFS` where shadow readability matters (12.0.7 visual regression) |
+| **Typo fix** | `SecondsFormatterAbbreviation` (was `Abbrevation`) |
+
+When porting an existing addon, grep for removed APIs and add a per-addon migration note in that addon's thin `.mdc` rule — keep this section patch-generic.
+
+---
+
+## 5. Performance & optimization — full guide
+
+### Lua 5.1 · Blizzard FrameXML · Performance · Memory · Safety
+
+> **Scope:** This guide targets retail WoW (The War Within / Midnight era) and Classic variants. Where behavior differs between flavors, it is called out explicitly. All patterns are validated against current Blizzard FrameXML as browsable at [townlong-yak.com/framexml/live](https://www.townlong-yak.com/framexml/live) and the Warcraft Wiki at [warcraft.wiki.gg](https://warcraft.wiki.gg).
+
+---
+
+## Table of Contents
+
+1. [Core Philosophy](#1-core-philosophy)
+2. [Addon Architecture and File Organization](#2-addon-architecture-and-file-organization)
+3. [Lua 5.1 Performance Deep Dive](#3-lua-51-performance-deep-dive)
+4. [Event-Driven Design vs. OnUpdate](#4-event-driven-design-vs-onupdate)
+5. [Frames, Scripts, and the Widget API](#5-frames-scripts-and-the-widget-api)
+6. [Hooking Functions Correctly](#6-hooking-functions-correctly)
+7. [Memory Management and Leak Prevention](#7-memory-management-and-leak-prevention)
+8. [Caching Strategy](#8-caching-strategy)
+9. [Secure Code and Combat Lockdown](#9-secure-code-and-combat-lockdown)
+10. [SavedVariables and Persistence](#10-savedvariables-and-persistence)
+11. [API Research Workflow](#11-api-research-workflow)
+12. [Debugging and Profiling](#12-debugging-and-profiling)
+13. [Scaling for Raids and UI-Heavy Environments](#13-scaling-for-raids-and-ui-heavy-environments)
+14. [Performance Rules of Thumb](#14-performance-rules-of-thumb)
+15. [Pre-Release Checklist](#15-pre-release-checklist)
+
+---
+
+## 1. Core Philosophy
+
+### The One Rule That Governs Everything Else
+
+Every frame rendered on screen is preceded by WoW executing all pending addon code. The game cannot render the next frame until your code returns. This means **addon CPU time directly competes with frame rendering time.** High addon CPU = lower FPS. Not lower addon FPS — lower game FPS, for every player running your addon.
+
+Memory matters too, but it matters differently. The WoW Lua garbage collector is incremental in modern builds. Slow, steady garbage accumulation is tolerable. Sudden mass allocation (tables inside OnUpdate, per-frame string formatting) triggers expensive GC pauses that cause stutters — especially in raids where many events fire simultaneously.
+
+### The Three Questions Before Any Code Is Written
+
+1. **Can this be done with an event instead of polling?** If yes, use the event.
+2. **Will this code run frequently?** (OnUpdate, high-frequency events like `UNIT_AURA` in raids.) If yes, every allocation, global access, and unnecessary table lookup must be eliminated.
+3. **Does this need to survive across frames, sessions, or just the current call?** This determines caching and persistence strategy.
+
+### Blizzard-Supported Patterns vs. Clever Hacks
+
+The WoW UI environment enforces rules at the C++ layer (secure execution, combat lockdown, taint propagation). Clever workarounds that bypass these rules tend to break silently in future patches, cause taint cascades, or trigger `ADDON_ACTION_BLOCKED` errors. Prefer patterns Blizzard itself uses in FrameXML — they are the only patterns guaranteed to be stable.
+
+---
+
+## 2. Addon Architecture and File Organization
+
+### The TOC File and Load Order
+
+The `.toc` file (Table of Contents) controls everything: interface version compatibility, metadata, file load order, and saved variables. Files are loaded top-to-bottom in the order listed. This means your core libraries and shared modules must appear before any file that uses them.
+
+```
+## Interface: 110107
+## Title: MyAddon
+## Notes: Does something useful
+## Author: YourName
+## Version: 1.0.0
+## SavedVariables: MyAddonDB
+## SavedVariablesPerCharacter: MyAddonCharDB
+
+libs\LibStub\LibStub.lua
+libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
+
+Core\Namespace.lua
+Core\Config.lua
+Core\Events.lua
+Core\Frames.lua
+Modules\Combat.lua
+Modules\UI.lua
+```
+
+Never rely on load order assumptions between addons — you cannot control which addon loads first. Use `ADDON_LOADED` with your addon name to safely initialize.
+
+---
+
+### The Addon Namespace: Sharing Data Across Files Without Globals
+
+Every `.lua` file in a WoW addon receives two implicit arguments: the addon name and the addon namespace table. The namespace is a **private shared table** — private to your addon, shared between all of its files.
+
+**Wrong — polluting the global namespace:**
+
+```lua
+-- File: Core.lua (WRONG)
+MyAddonUtils = {}  -- This is now a global, readable and writable by any addon
+MyAddonUtils.Format = function(n) return string.format("%.1f", n) end
+
+MyAddonState = {}  -- Another global
+MyAddonState.inCombat = false
+```
+
+Why this is bad: Any other addon can accidentally overwrite `MyAddonUtils`. Taint can propagate if these globals are touched by secure code paths. You're polluting a shared namespace with potentially hundreds of names.
+
+**Right — using the private namespace:**
+
+```lua
+-- File: Core.lua (RIGHT)
+local addonName, ns = ...  -- capture the two implicit arguments
+
+-- ns is your private shared table
+ns.Utils = {}
+ns.State = {}
+
+ns.Utils.Format = function(n)
+    return string.format("%.1f", n)
+end
+
+ns.State.inCombat = false
+```
+
+```lua
+-- File: Combat.lua — same addon, different file
+local addonName, ns = ...  -- same table reference
+
+-- ns.Utils and ns.State are immediately available
+local formatted = ns.Utils.Format(1234567)
+```
+
+The namespace table is created once by the WoW client before any of your files load. All files that call `local addonName, ns = ...` get the **same** table reference. No globals required.
+
+**When globals ARE acceptable:**
+
+- The addon's one public entry point, if other addons must communicate with yours (e.g., `MyAddon` as a single global API table).
+- SavedVariables (they must be global; the client manages them this way by design).
+- Frame names that must be globally addressable for XML template inheritance.
+
+Even in these cases, keep the global count as low as possible. One global namespace table (e.g., `MyAddon = {}`) is vastly preferable to ten separate globals.
+
+---
+
+### Module Design Pattern
+
+A clean module pattern keeps concerns separated and avoids cross-file coupling:
+
+```lua
+-- File: Namespace.lua — the first file loaded
+local addonName, ns = ...
+
+-- Core module containers
+ns.Core    = {}
+ns.Events  = {}
+ns.UI      = {}
+ns.Config  = {}
+ns.Utils   = {}
+ns.Cache   = {}
+
+-- Shared state
+ns.State = {
+    initialized = false,
+    inCombat    = false,
+    playerGUID  = nil,
+}
+```
+
+```lua
+-- File: Utils.lua
+local addonName, ns = ...
+local Utils = ns.Utils  -- local alias for the module table
+
+-- Local aliases for frequently-used globals (see Section 3)
+local format = string.format
+local floor  = math.floor
+local tinsert = table.insert
+
+function Utils.FormatNumber(n)
+    if n >= 1e6 then
+        return format("%.1fM", n / 1e6)
+    elseif n >= 1e3 then
+        return format("%.1fK", n / 1e3)
+    end
+    return tostring(n)
+end
+
+function Utils.ShallowCopy(t)
+    local copy = {}
+    for k, v in pairs(t) do
+        copy[k] = v
+    end
+    return copy
+end
+```
+
+```lua
+-- File: Events.lua
+local addonName, ns = ...
+local Events = ns.Events
+
+-- Private to this module, not accessible from outside
+local handlers = {}
+
+function Events.Register(event, func)
+    handlers[event] = func
+end
+
+function Events.Dispatch(event, ...)
+    local handler = handlers[event]
+    if handler then
+        handler(...)
+    end
+end
+```
+
+This design means each module is independently testable. Modules communicate via the `ns` table, not via globals.
+
+---
+
+### Initialization: ADDON_LOADED is the Correct Entry Point
+
+**Wrong — initializing at file load time:**
+
+```lua
+-- WRONG: This runs during the loading screen, before the player
+-- character exists and before SavedVariables are available.
+MyAddonDB = MyAddonDB or {}
+local playerName = UnitName("player")  -- returns nil here!
+SetupFrames()  -- may depend on SavedVariables not yet loaded
+```
+
+**Right — deferring initialization to ADDON_LOADED:**
+
+```lua
+local addonName, ns = ...
+
+local frame = CreateFrame("Frame")
+frame:RegisterEvent("ADDON_LOADED")
+frame:RegisterEvent("PLAYER_LOGIN")
+frame:RegisterEvent("PLAYER_LOGOUT")
+
+frame:SetScript("OnEvent", function(self, event, arg1, ...)
+    if event == "ADDON_LOADED" and arg1 == addonName then
+        ns.Core.OnLoad()
+        self:UnregisterEvent("ADDON_LOADED")  -- fire once, then clean up
+    elseif event == "PLAYER_LOGIN" then
+        ns.Core.OnLogin()
+    elseif event == "PLAYER_LOGOUT" then
+        ns.Core.OnLogout()
+    end
+end)
+```
+
+```lua
+-- Core.lua
+function ns.Core.OnLoad()
+    -- SavedVariables are now guaranteed to exist
+    MyAddonDB = MyAddonDB or ns.Config.GetDefaults()
+    ns.State.initialized = true
+end
+
+function ns.Core.OnLogin()
+    -- Character data is now available
+    ns.State.playerGUID = UnitGUID("player")
+    ns.State.playerName = UnitName("player")
+    ns.UI.Initialize()
+end
+```
+
+**Exception for Classic:** On some Classic builds, `PLAYER_ENTERING_WORLD` is used instead of `PLAYER_LOGIN`. Check the current Warcraft Wiki for the correct event sequence for your target flavor.
+
+---
+
+### File Organization That Scales
+
+For a small addon (< 500 lines): a single Lua file is fine.
+
+For a medium addon (500–5000 lines), use this structure:
+
+```
+MyAddon/
+├── MyAddon.toc
+├── Core/
+│   ├── Namespace.lua     # loaded first: creates ns structure
+│   ├── Config.lua        # defaults, saved variable schema
+│   ├── Events.lua        # event router
+│   └── Core.lua          # init, ADDON_LOADED handler
+├── Modules/
+│   ├── Combat.lua        # combat-specific logic
+│   ├── Tooltip.lua       # tooltip hooks
+│   └── ...
+├── UI/
+│   ├── Frames.lua        # frame creation
+│   └── Templates.xml     # optional: XML frame definitions
+└── libs/
+    └── ...               # third-party libraries (LibStub, etc.)
+```
+
+---
+
+## 3. Lua 5.1 Performance Deep Dive
+
+### Why Locals Are Faster Than Globals
+
+In Lua 5.1, every global access is a hash table lookup in the current environment table (`_G`). Local variables, by contrast, are stored on the Lua stack as indexed slots — access is a single array index operation, typically 2–3× faster than a global lookup.
+
+This gap is especially significant in **hot paths**: OnUpdate handlers, high-frequency event handlers, inner loops in combat log processing.
+
+**Wrong — repeated global access in a hot path:**
+
+```lua
+-- This function runs every frame or on every UNIT_AURA event
+local function UpdateBars()
+    for i = 1, #bars do
+        local bar = bars[i]
+        -- 'string', 'math', 'GetTime', 'UnitPower', etc. are ALL globals
+        local current = UnitPower("player", Enum.PowerType.Mana)
+        local max     = UnitPowerMax("player", Enum.PowerType.Mana)
+        local pct     = math.floor((current / max) * 100)
+        bar:SetValue(pct)
+        bar.text:SetText(string.format("%d%%", pct))
+    end
+end
+```
+
+**Right — caching globals as locals at file scope:**
+
+```lua
+-- At the top of the file, outside all functions
+local UnitPower    = UnitPower
+local UnitPowerMax = UnitPowerMax
+local floor        = math.floor
+local format       = string.format
+
+-- Now the function uses only local lookups
+local function UpdateBars()
+    for i = 1, #bars do
+        local bar     = bars[i]
+        local current = UnitPower("player", Enum.PowerType.Mana)
+        local max     = UnitPowerMax("player", Enum.PowerType.Mana)
+        local pct     = floor((current / max) * 100)
+        bar:SetValue(pct)
+        bar.text:SetText(format("%d%%", pct))
+    end
+end
+```
+
+The key is **file-scope locals**: they become upvalues of every function defined in the same file, resolved once at load time.
+
+**Common globals worth caching for hot paths:**
+
+```lua
+-- Standard Lua
+local pairs    = pairs
+local ipairs   = ipairs
+local type     = type
+local tostring = tostring
+local tonumber = tonumber
+local floor    = math.floor
+local ceil     = math.ceil
+local max      = math.max
+local min      = math.min
+local format   = string.format
+local find     = string.find
+local sub      = string.sub
+local tinsert  = table.insert
+local tremove  = table.remove
+local wipe     = wipe  -- Blizzard-provided, faster than table.wipe
+
+-- WoW API hot-path candidates
+local GetTime       = GetTime
+local UnitExists    = UnitExists
+local UnitGUID      = UnitGUID
+local UnitName      = UnitName
+local UnitHealth    = UnitHealth
+local UnitHealthMax = UnitHealthMax
+local IsInRaid      = IsInRaid
+local IsInGroup     = IsInGroup
+```
+
+**When NOT to cache a global:** If you call a function once or twice during initialization (setup code, configuration), the overhead of caching it is noise — don't bother. Only cache globals that appear in frequently-executed code.
+
+---
+
+### String Handling and Garbage
+
+String concatenation (`..`) in Lua creates a new string object every time. In a hot path, this generates garbage:
+
+**Wrong — string concatenation in a hot path:**
+
+```lua
+-- Runs every frame; creates 3 new string objects per call
+local function UpdateLabel(name, level, class)
+    label:SetText(name .. " (" .. level .. ") - " .. class)
+end
+```
+
+**Right — string.format produces one string:**
+
+```lua
+local format = string.format
+local function UpdateLabel(name, level, class)
+    label:SetText(format("%s (%d) - %s", name, level, class))
+end
+```
+
+`string.format` still allocates a new string, but it does so once per call rather than multiple times. For paths called extremely frequently (60+ times/second), consider caching formatted strings and only reformatting on data change:
+
+```lua
+-- Cache the last formatted value; only reformat when it changes
+local lastHealth = -1
+
+local function OnHealthUpdate()
+    local hp = UnitHealth("player")
+    if hp ~= lastHealth then
+        lastHealth = hp
+        healthText:SetText(format("%d", hp))
+    end
+end
+```
+
+---
+
+### Table Allocation and Garbage
+
+Tables are reference types. Creating a table (even `{}`) allocates heap memory and will eventually need to be garbage collected. The two worst offenders:
+
+**Pattern 1 — throw-away tables in loops:**
+
+```lua
+-- WRONG: Creates a new table EVERY frame (60+ allocations/second)
+frame:SetScript("OnUpdate", function(self, elapsed)
+    local pos = { GetPlayerMapPosition("player") }  -- new table every frame
+    DoSomething(pos[1], pos[2])
+end)
+
+-- RIGHT: Destructure multi-returns directly
+frame:SetScript("OnUpdate", function(self, elapsed)
+    local x, y = GetPlayerMapPosition("player")
+    DoSomething(x, y)
+end)
+```
+
+**Pattern 2 — closures that capture large environments:**
+
+```lua
+-- WRONG: Each call to RegisterCallback creates a new closure
+-- with a full copy of the local environment
+for i = 1, 10 do
+    local index = i
+    buttons[i]:SetScript("OnClick", function()
+        HandleButtonClick(index)  -- closure over 'index'
+    end)
+end
+
+-- RIGHT: Pass data through the frame itself; use one shared handler
+local function OnButtonClick(self)
+    HandleButtonClick(self.index)
+end
+
+for i = 1, 10 do
+    buttons[i].index = i
+    buttons[i]:SetScript("OnClick", OnButtonClick)  -- same function reference
+end
+```
+
+The second pattern uses **one function reference** for all buttons, zero closures, zero garbage.
+
+---
+
+### Upvalues and Local Functions
+
+Local functions defined at file scope are captured as upvalues by other functions in the same file. This is efficient — the capture happens at load time, not at call time.
+
+```lua
+-- These are upvalues: defined once, referenced by name cheaply
+local function IsValidUnit(unit)
+    return unit and UnitExists(unit)
+end
+
+local function GetHealthPercent(unit)
+    if not IsValidUnit(unit) then return 0 end
+    local hp    = UnitHealth(unit)
+    local hpMax = UnitHealthMax(unit)
+    return hpMax > 0 and (hp / hpMax) or 0
+end
+```
+
+However, be aware of **upvalue counts**: Lua 5.1 has a limit of 200 upvalues per function. In complex modules, you may hit this. The solution is to bundle related data into a module table rather than having hundreds of individual upvalues.
+
+---
+
+### Table Lookup Patterns
+
+**Array-style access** (`t[1]`, `t[2]`, ...) is faster than **hash-style access** (`t["key"]`) because Lua optimizes the array part of a table using a flat C array. For sequential integer keys, prefer the array part.
+
+**Wrong — using string keys for array-like data:**
+
+```lua
+local unitData = {
+    name   = "Player",
+    health = 100000,
+    maxHP  = 100000,
+}
+-- String key lookup goes through the hash part
+local name = unitData.name  -- hash lookup
+```
+
+**Right — using integer keys for ordered, positional data:**
+
+```lua
+-- For data that's always accessed positionally, integer keys are faster
+local unitData = { "Player", 100000, 100000 }  -- index 1, 2, 3
+local name   = unitData[1]  -- array part lookup (faster)
+local health = unitData[2]
+```
+
+In practice: use string keys for structured, named data (clarity wins). Switch to integer keys only in tight inner loops where profiling confirms the difference matters.
+
+---
+
+### Common Lua 5.1 Performance Myths
+
+**Myth: `#table` is O(n) and slow.**
+False. The `#` length operator for tables with a contiguous integer sequence is O(log n) due to binary search, and effectively O(1) in practice. It's only slow if your table has gaps.
+
+**Myth: `pairs` is much slower than `ipairs`.**
+`ipairs` is marginally faster for numeric sequences, but `pairs` on a purely hash table is not dramatically slower. The real overhead is function call overhead per iteration. For inner-loop critical code, use numeric `for i = 1, n` instead of either.
+
+**Myth: method calls (`:`) are slower than function calls (`.`).**
+The difference is one additional hidden `self` argument. The overhead is negligible unless you're in an extremely tight loop.
+
+**Myth: storing data in a table is always better than upvalues.**
+For a small number of frequently-accessed values, individual upvalues are faster than table access (no hash lookup). For many values, a table is cleaner and doesn't risk the 200-upvalue limit.
+
+**Real bottleneck #1:** OnUpdate handlers running expensive logic every frame.
+**Real bottleneck #2:** UNIT_AURA or other spammy events doing full UI refreshes on every fire.
+**Real bottleneck #3:** String concatenation and table creation inside hot paths.
+**Real bottleneck #4:** Calling expensive WoW API functions repeatedly when the result hasn't changed.
+
+---
+
+## 4. Event-Driven Design vs. OnUpdate
+
+### The Core Principle
+
+**WoW's addon system is designed to be event-driven.** Events fire when something changes. Your addon should react to those changes, do minimal work in response, and then go idle. An idle addon — one registered for events but currently in between them — consumes effectively zero CPU.
+
+OnUpdate runs every frame, unconditionally, whether something changed or not. Even an empty OnUpdate handler has overhead because the script dispatch system must call it every frame.
+
+### When to Use Events (Always Preferred)
+
+```
+State changes:           UNIT_HEALTH, UNIT_AURA, UNIT_POWER_UPDATE
+Combat transitions:      PLAYER_REGEN_DISABLED, PLAYER_REGEN_ENABLED
+Player actions:          SPELL_UPDATE_COOLDOWN, ACTIONBAR_UPDATE_COOLDOWN
+Inventory changes:       BAG_UPDATE, ITEM_PUSH
+Zone transitions:        ZONE_CHANGED, ZONE_CHANGED_NEW_AREA, PLAYER_ENTERING_WORLD
+Addon/UI lifecycle:      ADDON_LOADED, PLAYER_LOGIN, PLAYER_LOGOUT
+Group changes:           GROUP_ROSTER_UPDATE, RAID_ROSTER_UPDATE
+Target/focus changes:    PLAYER_TARGET_CHANGED, PLAYER_FOCUS_CHANGED
+```
+
+**Wrong — polling for combat state:**
+
+```lua
+-- WRONG: Checking combat state every frame
+local updateFrame = CreateFrame("Frame")
+updateFrame:SetScript("OnUpdate", function(self, elapsed)
+    if UnitAffectingCombat("player") then
+        -- do combat stuff
+    end
+end)
+```
+
+**Right — reacting to combat state events:**
+
+```lua
+local eventFrame = CreateFrame("Frame")
+eventFrame:RegisterEvent("PLAYER_REGEN_DISABLED")  -- entering combat
+eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")   -- leaving combat
+
+eventFrame:SetScript("OnEvent", function(self, event)
+    if event == "PLAYER_REGEN_DISABLED" then
+        ns.State.inCombat = true
+        ns.Combat.OnEnter()
+    elseif event == "PLAYER_REGEN_ENABLED" then
+        ns.State.inCombat = false
+        ns.Combat.OnExit()
+    end
+end)
+```
+
+---
+
+### When OnUpdate Is Justified
+
+OnUpdate is appropriate for:
+
+1. **Visual animation** where you need smooth interpolation every frame (moving a frame, animating a progress bar draining in real time).
+2. **Countdown timers** where you must show a live count from the current second.
+3. **Polling an API that has no corresponding event** (rare, but it happens — some cursor state checks, for example).
+
+Even in these cases, **throttle the logic** and **keep the handler as lean as possible**.
+
+---
+
+### Throttling and Debouncing OnUpdate
+
+**Wrong — expensive logic every frame:**
+
+```lua
+local updateFrame = CreateFrame("Frame")
+updateFrame:SetScript("OnUpdate", function(self, elapsed)
+    -- This runs 60+ times per second, doing a full scan each time
+    ScanAllGroupMembers()
+    RebuildLayout()
+    UpdateAllText()
+end)
+```
+
+**Right — accumulate elapsed time, run only when enough has passed:**
+
+```lua
+local addonName, ns = ...
+local GetTime = GetTime
+
+-- Pattern 1: elapsed accumulator (most common, cleanest)
+local THROTTLE_INTERVAL = 0.1  -- run at most 10 times/second
+local elapsed = 0
+
+local updateFrame = CreateFrame("Frame")
+updateFrame:SetScript("OnUpdate", function(self, dt)
+    elapsed = elapsed + dt
+    if elapsed < THROTTLE_INTERVAL then return end
+    elapsed = 0
+    
+    -- Only runs every 0.1 seconds
+    ns.UI.UpdateGroupFrames()
+end)
+```
+
+```lua
+-- Pattern 2: time-based throttle (more accurate for absolute intervals)
+local THROTTLE_INTERVAL = 0.25
+local lastUpdate = 0
+
+local updateFrame = CreateFrame("Frame")
+updateFrame:SetScript("OnUpdate", function(self, elapsed)
+    local now = GetTime()
+    if now - lastUpdate < THROTTLE_INTERVAL then return end
+    lastUpdate = now
+    
+    ns.UI.UpdateDisplay()
+end)
+```
+
+For the first two patterns, the **early return** (`if elapsed < threshold then return end`) is the critical piece. It keeps the handler overhead minimal for the frames that don't execute the main logic.
+
+---
+
+### Enabling and Disabling OnUpdate Dynamically
+
+The best throttle of all is not running the handler at all. Use events to gate whether the OnUpdate is even registered:
+
+```lua
+local addonName, ns = ...
+local updateFrame = CreateFrame("Frame")
+
+-- The handler itself — lean, only the logic that needs per-frame updates
+local elapsed = 0
+local function OnUpdate(self, dt)
+    elapsed = elapsed + dt
+    if elapsed < 0.05 then return end
+    elapsed = 0
+    ns.Timers.Tick()
+end
+
+-- Gate registration to combat
+local gateFrame = CreateFrame("Frame")
+gateFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
+gateFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+gateFrame:SetScript("OnEvent", function(self, event)
+    if event == "PLAYER_REGEN_DISABLED" then
+        -- Start per-frame updates only during combat
+        updateFrame:SetScript("OnUpdate", OnUpdate)
+    elseif event == "PLAYER_REGEN_ENABLED" then
+        -- Stop entirely out of combat
+        updateFrame:SetScript("OnUpdate", nil)
+        elapsed = 0
+    end
+end)
+```
+
+This is the pattern used by major combat addons (Details!, Plater, etc.): the OnUpdate handler runs only when needed.
+
+---
+
+### Avoiding Expensive Logic in Frequently-Fired Event Handlers
+
+Some events are extremely spammy in raid environments. `UNIT_AURA` can fire hundreds of times per second in a 40-person raid. `COMBAT_LOG_EVENT_UNFILTERED` fires for every combat event of every entity in range.
+
+**Wrong — rebuilding everything on every event:**
+
+```lua
+frame:RegisterEvent("UNIT_AURA")
+frame:SetScript("OnEvent", function(self, event, unit)
+    -- Full rebuild every single time UNIT_AURA fires
+    RebuildAllBuffFrames()
+    UpdateAllTimers()
+    RecomputeLayout()
+end)
+```
+
+**Right — filter, batch, and defer:**
+
+```lua
+local addonName, ns = ...
+local dirtyUnits = {}  -- which units need updating
+local updatePending = false
+
+-- Mark units dirty on UNIT_AURA
+local function OnUnitAura(unit)
+    if UnitIsUnit(unit, "player") or UnitIsUnit(unit, "target") then
+        dirtyUnits[unit] = true
+        if not updatePending then
+            -- Defer to C_Timer.After for batching; runs after current event burst
+            updatePending = true
+            C_Timer.After(0, function()
+                updatePending = false
+                for u in pairs(dirtyUnits) do
+                    ns.Buffs.UpdateUnit(u)
+                    dirtyUnits[u] = nil
+                end
+            end)
+        end
+    end
+end
+
+local eventFrame = CreateFrame("Frame")
+eventFrame:RegisterEvent("UNIT_AURA")
+eventFrame:SetScript("OnEvent", function(self, event, unit)
+    OnUnitAura(unit)
+end)
+```
+
+`C_Timer.After(0, func)` schedules `func` to run at the end of the current execution frame — after the current event burst finishes. Multiple `UNIT_AURA` fires for the same unit within one frame result in exactly one UI update. This is a **defer/batch** pattern.
+
+**Note on C_Timer.After:** It is available in retail WoW. For Classic compatibility, use a one-shot OnUpdate approach instead.
+
+---
+
+### Handling COMBAT_LOG_EVENT_UNFILTERED
+
+The combat log event deserves special attention. It fires for **everything** in range. Processing it naively is one of the most common causes of high CPU usage.
+
+```lua
+-- Wrong: registering COMBAT_LOG_EVENT_UNFILTERED and doing heavy work
+frame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+frame:SetScript("OnEvent", function(self, event)
+    local timestamp, subevent, _, sourceGUID, sourceName, _, _, destGUID,
+          destName, _, _, spellID, spellName = CombatLogGetCurrentEventInfo()
+    -- Heavy string parsing and table creation on EVERY combat event
+    local entry = { time=timestamp, source=sourceName, spell=spellName }
+    ProcessEntry(entry)
+end)
+
+-- Right: filter early, only process what you need, minimize allocations
+local TRACKED_SPELLS = { [12345] = true, [67890] = true }
+
+local function OnCombatLogEvent()
+    local _, subevent, _, sourceGUID, _, _, _, destGUID, _, _, _,
+          spellID = CombatLogGetCurrentEventInfo()
+    
+    -- Early-out filters reduce work in the 90%+ of events you don't care about
+    if subevent ~= "SPELL_DAMAGE" then return end
+    if not TRACKED_SPELLS[spellID] then return end
+    if sourceGUID ~= ns.State.playerGUID then return end
+    
+    -- Only now do we do real work
+    local _, _, _, _, _, _, _, _, _, _, _, _, amount = CombatLogGetCurrentEventInfo()
+    ns.DPS.RecordHit(spellID, amount)
+end
+
+frame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+frame:SetScript("OnEvent", function(self, event)
+    OnCombatLogEvent()
+end)
+```
+
+Key technique: call `CombatLogGetCurrentEventInfo()` selectively. The first call uses minimal arguments to check filters. Only if the filters pass do you call it again for the full payload — or destructure fully on the first call and accept some waste. Profiling will tell you which is faster for your specific pattern.
+
+---
+
+## 5. Frames, Scripts, and the Widget API
+
+### CreateFrame: The Right Way
+
+`CreateFrame(frameType, name, parent, template)` creates UI widgets. Each parameter matters:
+
+- **frameType**: `"Frame"`, `"Button"`, `"Slider"`, `"StatusBar"`, `"EditBox"`, etc.
+- **name**: If provided, makes the frame globally accessible by this name. **Omit it** if you don't need the frame globally accessible (use `nil`).
+- **parent**: Determines the frame's draw layer hierarchy and when it is shown/hidden. `UIParent` for most addon frames.
+- **template**: Inherits scripted behavior from an XML template (e.g., `"SecureActionButtonTemplate"`).
+
+**Wrong — unnecessary global frame names:**
+
+```lua
+-- The string name pollutes the global namespace unnecessarily
+local f = CreateFrame("Frame", "MyAddonMainFrame", UIParent)
+-- Now _G["MyAddonMainFrame"] == f, accessible by any addon
+```
+
+**Right — anonymous frames when global access isn't needed:**
+
+```lua
+-- nil name: frame is only accessible through the local variable
+local f = CreateFrame("Frame", nil, UIParent)
+```
+
+Use a global name only if:
+
+- The frame is referenced from XML (`$parent` expansion requires named parents).
+- Another addon needs to interact with it (expose it via your addon table instead if possible).
+- Blizzard's secure template system requires a named frame.
+
+---
+
+### SetScript vs. HookScript
+
+`SetScript("OnEvent", func)` **replaces** the existing handler. If there was already a handler, it's gone. This is fine for your own frames.
+
+`HookScript("OnEvent", func)` adds a **post-hook** to the existing handler. Both the original handler and yours run. Use this when extending Blizzard frames or another addon's frame without overwriting their handler.
+
+```lua
+-- Your own frame: SetScript is correct
+local myFrame = CreateFrame("Frame")
+myFrame:SetScript("OnEvent", function(self, event, ...) end)
+
+-- Blizzard's frame: HookScript is correct
+-- This adds your handler AFTER Blizzard's existing OnEnter runs
+GameTooltip:HookScript("OnHide", function(self)
+    ns.Tooltip.OnHide()
+end)
+```
+
+**Never SetScript on a Blizzard frame without understanding what handler you're replacing.** The original handler is gone. You are now responsible for all behavior that handler provided.
+
+---
+
+### Event Registration Hygiene
+
+Register events on the **minimum number of frames** needed, and **unregister when no longer needed**.
+
+**Wrong — registering events you never use, forgetting to unregister:**
+
+```lua
+-- Registered at addon load, never unregistered
+frame:RegisterEvent("GROUP_ROSTER_UPDATE")
+frame:RegisterEvent("RAID_ROSTER_UPDATE")
+frame:RegisterEvent("PARTY_MEMBERS_CHANGED")
+-- ...and you only use it while in a group
+```
+
+**Right — conditional registration:**
+
+```lua
+local function OnGroupChanged()
+    local inGroup = IsInRaid() or IsInGroup()
+    if inGroup then
+        raidFrame:RegisterEvent("UNIT_HEALTH")
+        raidFrame:RegisterEvent("UNIT_POWER_UPDATE")
+    else
+        raidFrame:UnregisterEvent("UNIT_HEALTH")
+        raidFrame:UnregisterEvent("UNIT_POWER_UPDATE")
+    end
+end
+
+local groupFrame = CreateFrame("Frame")
+groupFrame:RegisterEvent("GROUP_ROSTER_UPDATE")
+groupFrame:RegisterEvent("PLAYER_LOGIN")
+groupFrame:SetScript("OnEvent", function(self, event, ...)
+    OnGroupChanged()
+end)
+```
+
+This means `UNIT_HEALTH` fires for your addon only when you're in a group — which is the only time you need it.
+
+---
+
+### Registering Multiple Events on One Frame
+
+One frame can handle multiple events. This is the standard pattern used by Blizzard's own FrameXML:
+
+```lua
+local addonName, ns = ...
+
+local frame = CreateFrame("Frame")
+frame:RegisterEvent("ADDON_LOADED")
+frame:RegisterEvent("PLAYER_LOGIN")
+frame:RegisterEvent("PLAYER_ENTERING_WORLD")
+frame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+
+-- Event dispatch table: much cleaner than a long if-elseif chain
+local handlers = {
+    ADDON_LOADED = function(addonLoaded)
+        if addonLoaded == addonName then
+            ns.Core.OnLoad()
+        end
+    end,
+    PLAYER_LOGIN = function()
+        ns.Core.OnLogin()
+    end,
+    PLAYER_ENTERING_WORLD = function(isInitialLogin, isReloadingUI)
+        ns.UI.OnEnteringWorld(isInitialLogin, isReloadingUI)
+    end,
+    ZONE_CHANGED_NEW_AREA = function()
+        ns.Map.OnZoneChanged()
+    end,
+}
+
+frame:SetScript("OnEvent", function(self, event, ...)
+    local handler = handlers[event]
+    if handler then
+        handler(...)
+    end
+end)
+```
+
+The dispatch table (`handlers`) avoids a long chain of `if event == "..." then` comparisons. For addons with many events, this is both faster and more maintainable.
+
+---
+
+### StatusBar — Use the Native Widget
+
+A common mistake is building a custom progress bar from textures and performing width calculations in Lua. WoW's native `StatusBar` widget handles this efficiently in C++:
+
+```lua
+-- Wrong: manual bar width calculation every update
+local bar = CreateFrame("Frame", nil, parent)
+local texture = bar:CreateTexture()
+texture:SetPoint("LEFT")
+-- You must track full width, compute ratio, call SetWidth every update
+-- This is Lua-level geometry math every frame
+
+-- Right: native StatusBar — SetValue does the math in C++
+local bar = CreateFrame("StatusBar", nil, parent)
+bar:SetStatusBarTexture("Interface\\BUTTONS\\WHITE8X8")
+bar:SetMinMaxValues(0, 100)
+bar:SetValue(50)  -- width computed in C++, no Lua math
+
+-- Updating is trivial and cheap
+local function UpdateBar(current, maximum)
+    bar:SetMinMaxValues(0, maximum)
+    bar:SetValue(current)
+end
+```
+
+---
+
+## 6. Hooking Functions Correctly
+
+### Pre-Hook (Wrapping a Function)
+
+A pre-hook lets you run code before the original function, and optionally intercept (prevent the original from running).
+
+```lua
+-- Save original; replace with wrapper
+local origChatFrame_OnHyperlinkShow = ChatFrame_OnHyperlinkShow
+ChatFrame_OnHyperlinkShow = function(chatFrame, link, text, button, ...)
+    -- Intercept specific link types
+    if text and text:find("myCustomLink") then
+        ns.Links.Handle(text)
+        return  -- do NOT call original — we handled it
+    end
+    -- Default: pass through to original
+    return origChatFrame_OnHyperlinkShow(chatFrame, link, text, button, ...)
+end
+```
+
+**Risk:** You're replacing a global function. If another addon also hooks this function, the order of hooks matters. If Blizzard ever changes the function signature, your hook may break silently. Always use `...` for unknown extra arguments.
+
+---
+
+### Post-Hook with hooksecurefunc
+
+`hooksecurefunc` adds a post-hook that runs **after** the original function. Your hook cannot modify return values, cannot prevent the original from running, and runs with the taint present at hook creation time (not taint from the caller). **This is the safe way to observe secure function calls.**
+
+```lua
+-- Safe: observe PickupItem calls without tainting the execution
+local function OnPickupItem(...)
+    ns.Bags.OnPickup(...)
+end
+hooksecurefunc("PickupItem", OnPickupItem)
+
+-- Safe: observe method calls on objects
+hooksecurefunc(GameTooltip, "SetUnit", function(self, unit)
+    ns.Tooltip.OnSetUnit(self, unit)
+end)
+```
+
+**Rules for hooksecurefunc:**
+
+- Your hook runs **after** the original — you cannot prevent the original from running.
+- Your hook's return values are **discarded** — you cannot influence what the original returned.
+- You **cannot remove** a hooksecurefunc hook once applied (in vanilla Blizzard code — libraries like Ace3 manage this).
+- Hooking something that was already tainted does nothing to fix the taint.
+
+---
+
+### Right vs. Wrong: Hook Selection
+
+| Scenario | Correct approach |
+|---|---|
+| Observing a secure function without affecting it | `hooksecurefunc` |
+| Adding behavior to a Blizzard frame's script | `frame:HookScript(...)` |
+| Replacing an insecure function with different behavior | Store old ref; set new global |
+| Preventing a protected function from running | **Not possible from addon code** — don't try |
+| Hooking a method on an object (module/mixin) | `hooksecurefunc(object, "MethodName", func)` |
+
+**The single most common mistake:** Directly replacing a secure function's global variable, which taints the execution path and causes `ADDON_ACTION_BLOCKED` errors in combat.
+
+```lua
+-- WRONG: Directly replacing a protected function
+ToggleGameMenu = function()  -- Taints ToggleGameMenu!
+    MyAddon:DoSomething()
+    -- The original ToggleGameMenu is lost
+end
+
+-- RIGHT: Post-hook only
+hooksecurefunc("ToggleGameMenu", function()
+    MyAddon:DoSomething()
+end)
+```
+
+---
+
+### Hooking Widget Scripts Safely
+
+For Blizzard frames, prefer `HookScript` over `SetScript`:
+
+```lua
+-- WRONG: Replaces existing OnShow, breaking Blizzard's logic
+CharacterFrame:SetScript("OnShow", function(self)
+    ns.Character.OnShow()
+end)
+
+-- RIGHT: Appends your handler, Blizzard's runs first
+CharacterFrame:HookScript("OnShow", function(self)
+    ns.Character.OnShow()
+end)
+```
+
+---
+
+## 7. Memory Management and Leak Prevention
+
+### What Constitutes a Memory Leak in WoW Addons
+
+Unlike application-level languages, WoW Lua has a garbage collector. True "leaks" in the traditional sense (memory that can never be freed) are less common. What actually happens is **unintentional retention**: objects that should become garbage but can't because something still holds a reference to them.
+
+The most common sources:
+
+**1. Event listeners keeping objects alive:**
+
+```lua
+-- A frame registered for events will NEVER be GCed while registered
+-- Even if you nil out your local reference, the event system holds it
+local function CreateExpensiveThing()
+    local f = CreateFrame("Frame")
+    f:RegisterEvent("UNIT_HEALTH")
+    f:SetScript("OnEvent", function(self, event, unit)
+        -- 'self' and this closure are now alive as long as the event is registered
+        -- Which is: forever, because we never call UnregisterAllEvents
+    end)
+    return nil  -- caller got nothing useful
+    -- f is still alive in the event system!
+end
+```
+
+**2. Closures capturing large parent scopes:**
+
+```lua
+local function SetupHandlers(bigDataTable)  -- bigDataTable has 10,000 entries
+    someFrame:SetScript("OnClick", function()
+        -- bigDataTable is referenced by this closure
+        -- bigDataTable cannot be collected as long as the frame exists
+        Process(bigDataTable.key)
+    end)
+end
+```
+
+**Fix: capture only what you need:**
+
+```lua
+local function SetupHandlers(bigDataTable)
+    local key = bigDataTable.key  -- capture only the needed value
+    someFrame:SetScript("OnClick", function()
+        Process(key)  -- bigDataTable can now be collected
+    end)
+end
+```
+
+**3. Growing caches with no eviction:**
+
+```lua
+-- WRONG: This cache grows forever with each new spellID seen
+local spellCache = {}
+local function GetSpellInfo(spellID)
+    if not spellCache[spellID] then
+        spellCache[spellID] = C_Spell.GetSpellInfo(spellID)
+    end
+    return spellCache[spellID]
+end
+-- After a long raid session: thousands of entries, never released
+```
+
+**Fix: bounded cache, or rely on session lifetime:**
+
+```lua
+-- If cache only needs to survive the session (no SavedVariables), that's fine
+-- But document it, and add a size cap if the domain is unbounded
+local MAX_CACHE_SIZE = 500
+local spellCache = {}
+local cacheCount = 0
+
+local function GetSpellInfo(spellID)
+    if spellCache[spellID] then return spellCache[spellID] end
+    if cacheCount >= MAX_CACHE_SIZE then
+        -- Evict via wipe (simple but heavy) or a proper LRU
+        wipe(spellCache)
+        cacheCount = 0
+    end
+    local info = C_Spell.GetSpellInfo(spellID)
+    spellCache[spellID] = info
+    cacheCount = cacheCount + 1
+    return info
+end
+```
+
+**4. Hanging references in module tables:**
+
+```lua
+-- If a module stores references to unit frames that are later "destroyed"
+-- (hidden, but not actually freed in WoW), those references persist
+ns.Units = {}
+-- ns.Units["player"] = playerFrame  -- held forever
+```
+
+**Fix: clear references when they are no longer valid:**
+
+```lua
+local groupFrame = CreateFrame("Frame")
+groupFrame:RegisterEvent("GROUP_ROSTER_UPDATE")
+groupFrame:SetScript("OnEvent", function(self, event)
+    -- Rebuild only what's current; release stale references
+    wipe(ns.Units)
+    for i = 1, GetNumGroupMembers() do
+        local unit = "raid" .. i
+        if UnitExists(unit) then
+            ns.Units[unit] = ns.RaidFrames.GetFrameForUnit(unit)
+        end
+    end
+end)
+```
+
+---
+
+### Table Recycling with Blizzard's Pool API
+
+Blizzard provides first-class object pooling via `Pools.lua` (part of FrameXML):
+
+```lua
+-- CreateFramePool: a pool of reusable Frame widgets
+local function FrameCreator()
+    return CreateFrame("Frame", nil, parent, "MyAddonRowTemplate")
+end
+
+local function FrameResetter(pool, frame)
+    frame:Hide()
+    frame:ClearAllPoints()
+    -- Reset any frame-specific data
+    frame.unit = nil
+    frame.data = nil
+end
+
+local rowPool = CreateFramePool("Frame", parent, "MyAddonRowTemplate", FrameResetter)
+
+-- Acquire frames as needed
+local function ShowRows(dataList)
+    rowPool:ReleaseAll()  -- return all active frames to pool
+    for i, data in ipairs(dataList) do
+        local row = rowPool:Acquire()  -- reuse or create
+        row:SetPoint("TOP", parent, "TOP", 0, -(i - 1) * 20)
+        row.data = data
+        row:Show()
+    end
+end
+```
+
+`CreateObjectPool` is the generic variant for non-frame objects:
+
+```lua
+-- Recycling plain tables (for ephemeral data structures)
+local tablePool = CreateObjectPool(
+    function() return {} end,           -- creator: return new table
+    function(pool, t) wipe(t) end       -- resetter: clear before reuse
+)
+
+local function GetTempTable()
+    return tablePool:Acquire()
+end
+
+local function ReleaseTempTable(t)
+    tablePool:Release(t)
+end
+```
+
+**Warning:** Table pooling adds complexity and is only worthwhile in proven hot paths where profiling shows GC pauses from table allocation. Don't add pooling preemptively — profile first.
+
+---
+
+### Weak Tables for Cache Lifetime
+
+Lua 5.1 supports weak references via the `__mode` metamethod:
+
+```lua
+-- Weak values: entries are collected when nothing else holds a reference
+local weakCache = setmetatable({}, { __mode = "v" })
+
+-- Weak keys: entries are collected when the key is collected
+local weakKeyCache = setmetatable({}, { __mode = "k" })
+```
+
+**WoW Addon use case:** Caching per-unit data where the "key" is a GUID string. String GUIDs will never be collected (strings are interned), so weak key tables don't help there. Weak value tables can help when the cached objects are large tables that should be released when no one is actively using them.
+
+In practice, explicit cache eviction (clearing on zone change, on session end, on bounded size) is more predictable than relying on weak tables. Use weak tables deliberately, not as a lazy substitute for eviction logic.
+
+---
+
+### Releasing References Intentionally
+
+When your addon is done with something large, set the reference to `nil`:
+
+```lua
+-- After a long scan that produced temporary data
+local scanResults = ns.Scanner.Run()  -- big table
+ns.UI.DisplayResults(scanResults)
+scanResults = nil  -- release reference; table becomes eligible for GC
+
+-- After displaying a one-time welcome message, release the data
+ns.WelcomeData = nil
+```
+
+For module-level data that should reset on zone change:
+
+```lua
+local zoneFrame = CreateFrame("Frame")
+zoneFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+zoneFrame:SetScript("OnEvent", function(self, event)
+    -- Clear per-zone cache on every zone entry
+    wipe(ns.Cache.zoneSpells)
+    wipe(ns.Cache.zoneCreatures)
+end)
+```
+
+---
+
+## 8. Caching Strategy
+
+### What Should Be Cached
+
+**Cache aggressively:**
+
+- Results of expensive API calls that don't change often: `C_Spell.GetSpellInfo(spellID)`, `GetItemInfo(itemID)`.
+- Computed values that are expensive to recalculate: DPS averages, stat totals.
+- Results of `string.format` when the same format is used repeatedly with the same input.
+- Unit existence flags (`UnitExists`, `UnitIsUnit`) when checked repeatedly in a loop.
+
+**Cache with care:**
+
+- Unit-specific data (health, power) — changes frequently; cache for one frame at most, invalidate on event.
+- Spell cooldown data — always verify against current time, not cached time.
+- Bag contents — invalidate on `BAG_UPDATE`.
+
+**Do not cache:**
+
+- Real-time position/health data when you need accuracy.
+- Anything that changes faster than your cache's TTL.
+- "Optimization" that makes data stale but doesn't actually reduce work.
+
+---
+
+### Cache Lifetimes
+
+```lua
+-- Session-lifetime cache: valid for the entire play session
+-- Cleared on /reload or game restart
+local sessionCache = {}
+
+-- This is appropriate for: spell data, item data, locale strings
+local function GetCachedSpellName(spellID)
+    if not sessionCache[spellID] then
+        local info = C_Spell.GetSpellInfo(spellID)
+        sessionCache[spellID] = info and info.name or false  -- cache 'false' for misses
+    end
+    return sessionCache[spellID] or nil
+end
+```
+
+```lua
+-- Event-invalidated cache: valid until a specific event fires
+local buffCache = {}
+local buffCacheDirty = true
+
+local frame = CreateFrame("Frame")
+frame:RegisterEvent("UNIT_AURA")
+frame:SetScript("OnEvent", function(self, event, unit)
+    if UnitIsUnit(unit, "player") then
+        buffCacheDirty = true
+    end
+end)
+
+local function GetPlayerBuffs()
+    if buffCacheDirty then
+        wipe(buffCache)
+        -- Rebuild buff list
+        local i = 1
+        while true do
+            local aura = C_UnitAuras.GetAuraDataByIndex("player", i, "HELPFUL")
+            if not aura then break end
+            buffCache[aura.spellId] = aura
+            i = i + 1
+        end
+        buffCacheDirty = false
+    end
+    return buffCache
+end
+```
+
+```lua
+-- Frame-lifetime cache: valid for exactly one rendered frame
+-- Use GetTime() or a frame counter to detect staleness
+local frameCache = {}
+local frameCacheTime = 0
+
+local function GetCachedUnitHealth(unit)
+    local now = GetTime()
+    if now ~= frameCacheTime then
+        wipe(frameCache)
+        frameCacheTime = now
+    end
+    if frameCache[unit] == nil then
+        frameCache[unit] = UnitHealth(unit)
+    end
+    return frameCache[unit]
+end
+```
+
+---
+
+### Cache Staleness and Invalidation
+
+A cache is only as good as its invalidation strategy. The worst kind of cache is one that returns stale data silently. Always answer:
+
+- What event makes this cache stale?
+- What happens if the data is stale when someone reads it?
+- What is the worst-case cost of not caching?
+
+If a piece of data changes every frame and your display updates every frame, **don't cache it** — the cache adds overhead without benefit.
+
+---
+
+## 9. Secure Code and Combat Lockdown
+
+### What Is Taint?
+
+Blizzard's taint system prevents addon code from taking protected actions (casting spells, targeting enemies, etc.) by detecting when addon code has "touched" data used by the protected system. Once code is tainted, any subsequent call to a protected function fails with `ADDON_ACTION_BLOCKED`.
+
+Taint propagates:
+
+- **Reading** a tainted value taints the result.
+- **Writing** a global from tainted code taints that global.
+- **Calling** a tainted function taints the execution path.
+- **Closing over** a tainted upvalue in a new function taints the closure.
+
+Blizzard code is always secure (untainted) unless an addon has touched the relevant variables. `hooksecurefunc` specifically preserves the clean taint of the original function while letting your code observe the call.
+
+---
+
+### InCombatLockdown: The Essential Guard
+
+During combat, many frame operations are restricted. Any attempt to:
+
+- Call `SetAttribute` on a secure frame
+- Call `Show()` or `Hide()` on a frame that contains secure children
+- Change action bar page
+- Equip or unequip items
+
+...will produce `ADDON_ACTION_BLOCKED` unless the call comes from a secure execution path.
+
+Always check `InCombatLockdown()` before performing these operations:
+
+```lua
+local function ReconfigureActionBar()
+    if InCombatLockdown() then
+        -- Defer until combat ends
+        ns.State.pendingReconfigure = true
+        return
+    end
+    -- Safe to call SetAttribute, etc.
+    myButton:SetAttribute("action", ns.Config.currentAction)
+end
+
+-- Execute the deferred reconfigure when combat ends
+local regenFrame = CreateFrame("Frame")
+regenFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+regenFrame:SetScript("OnEvent", function(self, event)
+    if ns.State.pendingReconfigure then
+        ns.State.pendingReconfigure = false
+        ReconfigureActionBar()
+    end
+end)
+```
+
+---
+
+### Secure Frame Templates
+
+For addons that need to perform protected actions (click buttons to cast spells, change action bars), use Blizzard's secure templates:
+
+```lua
+-- Create a button that can cast a spell in combat
+local spellButton = CreateFrame("Button", "MyAddonSpellButton", parent, "SecureActionButtonTemplate")
+spellButton:SetAttribute("type", "spell")
+spellButton:SetAttribute("spell", "Fireball")
+
+-- This must be done before combat. After this:
+-- - Clicking the button in combat works (secure execution path)
+-- - Calling SetScript("OnClick", ...) on this button in combat taints it
+-- - You can SetScript("OnEnter") and ("OnLeave") safely (non-secure scripts)
+```
+
+**Critical rule:** Setting `OnClick` via `SetScript` on a `SecureActionButtonTemplate` button taints the secure execution context. The `OnEnter` and `OnLeave` scripts are safe because they don't require a secure path.
+
+For frames with secure button children that need to be hidden in combat:
+
+```lua
+-- Can't call frame:Hide() in combat if it has SecureActionButtonTemplate children
+-- Solution: SafeHideFrame (available in modern retail FrameXML)
+-- Or: defer the hide to PLAYER_REGEN_ENABLED
+local function SafeHide(frame)
+    if InCombatLockdown() then
+        ns.State.framesToHide = ns.State.framesToHide or {}
+        ns.State.framesToHide[frame] = true
+    else
+        frame:Hide()
+    end
+end
+
+regenFrame:HookScript("OnEvent", function(self, event)
+    if event == "PLAYER_REGEN_ENABLED" and ns.State.framesToHide then
+        for frame in pairs(ns.State.framesToHide) do
+            frame:Hide()
+        end
+        wipe(ns.State.framesToHide)
+    end
+end)
+```
+
+---
+
+### Avoiding Common Taint Scenarios
+
+**Scenario 1 — Setting globals from OnUpdate:**
+
+```lua
+-- WRONG: If this runs during a protected execution path, it taints 'myGlobal'
+frame:SetScript("OnUpdate", function()
+    myGlobal = GetSomeValue()  -- could taint myGlobal
+end)
+
+-- RIGHT: Store in namespace, not global
+frame:SetScript("OnUpdate", function()
+    ns.State.someValue = GetSomeValue()
+end)
+```
+
+**Scenario 2 — Reading Blizzard globals then writing:**
+
+```lua
+-- If 'selected' is read from a secure context, writing it back taints the path
+local selected = GetCurrentActionBarPage()  -- secure value
+selected = selected + 1  -- now 'selected' carries taint
+ChangeActionBarPage(selected)  -- ADDON_ACTION_BLOCKED in combat
+```
+
+**Scenario 3 — Mixing secure and insecure in one closure:**
+
+```lua
+-- WRONG: The closure mixes secure and insecure context
+someSecureButton:SetScript("OnClick", function(self, button)
+    ns.Addon:DoMyThing()  -- taints the secure execution path
+    CallSecureFunction()  -- fails
+end)
+
+-- RIGHT: Use SetAttribute to configure secure behavior; observe with HookScript
+someSecureButton:SetAttribute("type", "spell")
+someSecureButton:SetAttribute("spell", "Fireball")
+-- Observe the click with a secure hook (post-hook, no taint)
+someSecureButton:HookScript("OnClick", function(self, button)
+    ns.Addon:TrackSpellCast()  -- safe post-hook observation
+end)
+```
+
+---
+
+## 10. SavedVariables and Persistence
+
+### How SavedVariables Work
+
+SavedVariables are globals that the WoW client serializes to disk when you log out or `/reload`. The `.toc` file declares which globals to save:
+
+```
+## SavedVariables: MyAddonDB
+## SavedVariablesPerCharacter: MyAddonCharDB
+```
+
+`SavedVariables` are shared across all characters on the account. `SavedVariablesPerCharacter` are unique per character-realm combination, stored in a separate file.
+
+**Critical:** SavedVariables are only populated (available) after `ADDON_LOADED` fires with your addon name. Never access them at file load time.
+
+```lua
+-- File-load time: MyAddonDB is nil here
+-- ADDON_LOADED time: MyAddonDB is either nil (first run) or the saved table
+```
+
+---
+
+### Initialization Pattern with Defaults
+
+```lua
+local addonName, ns = ...
+
+-- Define defaults in the namespace (not saved; used to fill missing keys)
+ns.Config = {
+    defaults = {
+        showFrame    = true,
+        frameScale   = 1.0,
+        frameAlpha   = 1.0,
+        colorHealth  = { r = 0, g = 1, b = 0, a = 1 },
+        trackedSpells = {},
+    }
+}
+
+local function InitSavedVariables()
+    -- MyAddonDB is now guaranteed to exist or be nil
+    if not MyAddonDB then
+        -- First install or after /resetconfig
+        MyAddonDB = CopyTable(ns.Config.defaults)
+    else
+        -- Addon updated: merge new defaults into existing saved data
+        -- without overwriting user's customizations
+        for key, value in pairs(ns.Config.defaults) do
+            if MyAddonDB[key] == nil then
+                MyAddonDB[key] = type(value) == "table" and CopyTable(value) or value
+            end
+        end
+    end
+    ns.Config.db = MyAddonDB  -- local alias for fast access
+end
+
+local frame = CreateFrame("Frame")
+frame:RegisterEvent("ADDON_LOADED")
+frame:SetScript("OnEvent", function(self, event, loadedAddon)
+    if event == "ADDON_LOADED" and loadedAddon == addonName then
+        InitSavedVariables()
+        self:UnregisterEvent("ADDON_LOADED")
+    end
+end)
+```
+
+`CopyTable` is defined in Blizzard's FrameXML (`TableUtil.lua`) and performs a deep copy.
+
+---
+
+### SavedVariables Schema Management
+
+As your addon evolves, your database schema changes. Keys get added, renamed, removed. Manage this gracefully:
+
+```lua
+-- Schema version tracking
+local CURRENT_SCHEMA_VERSION = 3
+
+local function MigrateDatabase(db)
+    local version = db.schemaVersion or 1
+    
+    if version < 2 then
+        -- v1->v2: renamed 'showBar' to 'showStatusBar'
+        if db.showBar ~= nil then
+            db.showStatusBar = db.showBar
+            db.showBar = nil
+        end
+    end
+    
+    if version < 3 then
+        -- v2->v3: trackedSpells changed from array to hash
+        if db.trackedSpells and #db.trackedSpells > 0 then
+            local hash = {}
+            for _, spellID in ipairs(db.trackedSpells) do
+                hash[spellID] = true
+            end
+            db.trackedSpells = hash
+        end
+    end
+    
+    db.schemaVersion = CURRENT_SCHEMA_VERSION
+end
+```
+
+---
+
+### What NOT to Save
+
+SavedVariables are serialized as Lua code and loaded at login. Large tables slow down the load screen. Don't save:
+
+- Cache data that can be regenerated from game API calls.
+- Data that is only valid for the current session (group members, combat log data).
+- Uncompressed history logs (compress or summarize).
+- Raw item/spell data from the game (just save IDs; re-query the API).
+
+```lua
+-- WRONG: Saving the entire spell info object
+MyAddonDB.spellCache["Fireball"] = C_Spell.GetSpellInfo(133)
+-- This saves the whole returned table, which you can just re-query
+
+-- RIGHT: Save only the user's intent; re-query data on load
+MyAddonDB.trackedSpells[133] = true  -- just the spellID (number)
+```
+
+---
+
+### Profile Systems
+
+For addons with per-character profiles, use the namespace to route access:
+
+```lua
+local function GetCharacterKey()
+    local name  = UnitName("player")
+    local realm = GetRealmName()
+    return name .. "-" .. realm
+end
+
+local function InitProfiles()
+    MyAddonDB = MyAddonDB or {}
+    MyAddonDB.profiles = MyAddonDB.profiles or {}
+    
+    local charKey = GetCharacterKey()
+    MyAddonDB.profiles[charKey] = MyAddonDB.profiles[charKey] or CopyTable(ns.Config.defaults)
+    
+    -- Local alias: always access profile via this, not raw SavedVars
+    ns.Config.profile = MyAddonDB.profiles[charKey]
+end
+```
+
+If you're building a profile system, strongly consider using **AceDB-3.0** (from the Ace3 library suite) which handles profile selection, copying, deletion, and defaults robustly.
+
+---
+
+## 11. API Research Workflow
+
+### Primary Sources
+
+**Townlong-Yak FrameXML Browser** (`townlong-yak.com/framexml/live`):
+The definitive resource for viewing Blizzard's actual Lua source code. You can browse by build number, see file diffs between patches, and search for function names, event names, or constants. Always cross-check advice you've read online against what Blizzard actually ships.
+
+**Warcraft Wiki** (`warcraft.wiki.gg`):
+The successor to Wowpedia. Contains documentation for WoW API functions, widget scripts, events, and CVars. More reliable for documented API surfaces.
+
+**WoWpedia** (`wowpedia.fandom.com`):
+Still has good content, though warcraft.wiki.gg has become the primary maintained reference.
+
+---
+
+### How to Research an API Function
+
+**Step 1: Find it on warcraft.wiki.gg**
+Search for the function name. The page will show its signature, return values, version introduced, and any documented caveats.
+
+**Step 2: Cross-reference in FrameXML**
+On Townlong-Yak, search for the function name within `.lua` files. See how Blizzard itself calls it. This reveals:
+
+- Which arguments are actually used vs. documented
+- Whether the function is called from secure contexts (and thus whether you can call it freely)
+- What the return values look like in practice
+
+**Step 3: Test in-game**
+Use the `/run` command or a test addon with `devtools_dump` to inspect actual return values:
+
+```lua
+/run devtools_dump(C_Spell.GetSpellInfo(133))
+/run print(GetTime())
+/run local a,b,c = UnitName("target"); print(a, b, c)
+```
+
+**Step 4: Check for version differences**
+Look at the FrameXML diff view on Townlong-Yak between the current live build and the previous one. API changes, function renames, and removed functions show up here before any wiki update.
+
+---
+
+### Identifying Deprecated or Removed APIs
+
+When an API is deprecated or removed, your addon silently breaks or throws Lua errors. Proactive checking:
+
+```lua
+-- Defensive check before using an API that may not exist in all flavors
+if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+    -- Modern retail API
+    local aura = C_UnitAuras.GetAuraDataByIndex("player", 1, "HELPFUL")
+else
+    -- Fallback for Classic or older builds
+    local name, _, _, count, _, duration, expirationTime = UnitBuff("player", 1)
+end
+```
+
+**Known API divergence points between retail and Classic:**
+
+- `C_UnitAuras.*` functions are retail-only; Classic uses `UnitBuff`/`UnitDebuff`.
+- `C_Spell.GetSpellInfo` vs. `GetSpellInfo` (function moved to namespace in modern builds).
+- `C_Item.*` vs. older `GetItemInfo`.
+- Many `C_*` namespace functions don't exist in Classic Era.
+
+**Track version-specific APIs in your TOC:**
+
+```
+## Interface: 110107
+## Interface-Retail: 110107
+## Interface-Classic: 11502
+## Interface-Cata: 40402
+```
+
+---
+
+### Using FrameXML to Validate Patterns
+
+Before you write a clever pattern, check whether Blizzard already has a pattern for the same problem:
+
+- **Pools:** `FrameXML/Pools.lua` — `CreateFramePool`, `CreateObjectPool`, `CreateFramePoolCollection`.
+- **Timers:** `FrameXML/TimerFrame.lua` — `C_Timer.After`, `C_Timer.NewTimer`, `C_Timer.NewTicker`.
+- **Callbacks:** `FrameXML/CallbackRegistryMixin.lua` — Blizzard's own callback system.
+- **Mixins:** `FrameXML/Mixin.lua` — `Mixin(target, ...)`, `CreateFromMixins(...)`.
+- **Locale:** `FrameXML/Localization.lua` — localization patterns.
+- **Table utilities:** `FrameXML/TableUtil.lua` — `CopyTable`, `MergeTable`, `tIndexOf`, etc.
+
+If Blizzard has already implemented something, use their version. It's guaranteed to be maintained and compatible with all game versions they support.
+
+---
+
+## 12. Debugging and Profiling
+
+### Measuring Performance with debugprofilestop
+
+`debugprofilestop()` returns milliseconds since `debugprofilestart()` was called. Use it to measure real execution time:
+
+```lua
+local function BenchmarkFunction(func, iterations, ...)
+    debugprofilestart()
+    for i = 1, iterations do
+        func(...)
+    end
+    local elapsed = debugprofilestop()
+    print(format("%.4f ms per call (%d iterations)", elapsed / iterations, iterations))
+end
+
+-- Usage
+BenchmarkFunction(UpdateAllBars, 1000)
+BenchmarkFunction(ScanBuffs, 100, "player")
+```
+
+**Pitfall:** `debugprofilestop` measures **wall time** including other addons' code that runs between your calls. For accurate measurement, run in isolation (disable other addons) or measure over many iterations to average out noise.
+
+**Also:** The profiling function itself has overhead. The WoWInterface post from 2010 noted that attaching profiling to every OnUpdate call inflates the cost of OnUpdate in benchmarks. Measure profiling overhead separately.
+
+---
+
+### In-Game CPU Profiling
+
+WoW has a built-in CPU profiler accessible via the Lua API:
+
+```lua
+-- Enable CPU profiling (has overhead — don't ship with this enabled)
+SetCVar("scriptProfile", 1)
+-- Requires UI reload to take effect
+
+-- After running your addon for a while:
+local name, time, count = GetFunctionCPUUsage(yourFunction, true)
+print(format("%s: %.4fms total, %d calls", name, time, count))
+
+-- List top CPU users across all addons (requires scriptProfile = 1)
+UpdateAddOnCPUUsage()
+local usage = GetAddOnCPUUsage("MyAddon")
+print(format("MyAddon CPU: %.4fms", usage))
+```
+
+The **AddonUsage** addon (available on WoWInterface) wraps this API and provides a sortable list of addon CPU and memory usage, making it practical to compare before/after optimization.
+
+---
+
+### Detecting Event Spam
+
+If your addon feels slow during raids but not solo, the problem is almost certainly high-frequency events:
+
+```lua
+-- Add this temporarily to count event fires
+local eventCounts = {}
+local eventFrame = CreateFrame("Frame")
+eventFrame:RegisterAllEvents()  -- WARNING: very expensive; for diagnosis only
+eventFrame:SetScript("OnEvent", function(self, event, ...)
+    eventCounts[event] = (eventCounts[event] or 0) + 1
+end)
+
+-- After 30 seconds of combat:
+C_Timer.After(30, function()
+    local sorted = {}
+    for event, count in pairs(eventCounts) do
+        tinsert(sorted, { event = event, count = count })
+    end
+    table.sort(sorted, function(a, b) return a.count > b.count end)
+    for i = 1, math.min(10, #sorted) do
+        print(format("%-40s %d", sorted[i].event, sorted[i].count))
+    end
+    eventFrame:UnregisterAllEvents()
+end)
+```
+
+**Never ship with `RegisterAllEvents`.** This is a diagnosis tool only. Unregister when done.
+
+---
+
+### Finding Per-Frame Work Leaks
+
+If you suspect an OnUpdate handler is doing more than it should:
+
+```lua
+-- Instrument the handler to measure its actual cost per call
+local totalTime = 0
+local callCount = 0
+local SAMPLE_INTERVAL = 100  -- report every 100 calls
+
+local originalUpdate = ns.UI.OnUpdate
+ns.UI.OnUpdate = function(self, elapsed)
+    debugprofilestart()
+    originalUpdate(self, elapsed)
+    totalTime = totalTime + debugprofilestop()
+    callCount = callCount + 1
+    if callCount >= SAMPLE_INTERVAL then
+        print(format("OnUpdate: %.4fms avg (%d samples)", totalTime / callCount, callCount))
+        totalTime = 0
+        callCount = 0
+    end
+end
+```
+
+---
+
+### Testing Whether an Optimization Matters
+
+Before spending time on an optimization, validate it with a micro-benchmark:
+
+```lua
+local function BenchmarkLocalVsGlobal()
+    local iterations = 100000
+    
+    -- Test A: global access
+    debugprofilestart()
+    for i = 1, iterations do
+        local x = math.floor(i * 1.5)  -- 'math' accessed as global
+    end
+    local timeA = debugprofilestop()
+    
+    -- Test B: local alias
+    local floor = math.floor
+    debugprofilestart()
+    for i = 1, iterations do
+        local x = floor(i * 1.5)  -- 'floor' is a local upvalue
+    end
+    local timeB = debugprofilestop()
+    
+    print(format("Global: %.4fms | Local: %.4fms | Speedup: %.1fx",
+        timeA, timeB, timeA / timeB))
+end
+```
+
+**Hierarchy of what to optimize:**
+
+1. **Architecture** (event-driven vs. polling) — orders of magnitude
+2. **Algorithm** (O(n) vs. O(n²)) — large multipliers
+3. **Hot path allocation** (tables, strings in inner loops) — significant
+4. **Global vs. local access** — measurable but smaller than the above
+5. **Micro-optimizations** (branch prediction, etc.) — noise in Lua
+
+Don't start at #5 when the problem is at #1.
+
+---
+
+## 13. Scaling for Raids and UI-Heavy Environments
+
+### The Raid Challenge
+
+A 40-person raid generates dramatically more events than solo play:
+
+- **`UNIT_HEALTH`**: fires for all 40 units whenever their health changes (constantly in combat).
+- **`UNIT_AURA`**: fires whenever any buff/debuff on any unit changes.
+- **`COMBAT_LOG_EVENT_UNFILTERED`**: fires for every combat action of every unit in range.
+- **`GROUP_ROSTER_UPDATE`**: fires when group composition changes.
+
+An addon that handles one player's data gracefully may become the #1 CPU user in a 40-person raid if it doesn't account for scale.
+
+---
+
+### Unit Dispatch Tables
+
+Rather than a monolithic handler for all units, use a lookup table:
+
+```lua
+-- Pre-allocate unit identifiers at roster change
+local unitCache = {}
+
+local function RebuildUnitCache()
+    wipe(unitCache)
+    if IsInRaid() then
+        for i = 1, GetNumGroupMembers() do
+            unitCache["raid" .. i] = true
+        end
+    elseif IsInGroup() then
+        for i = 1, GetNumGroupMembers() do
+            unitCache["party" .. i] = true
+        end
+    end
+    unitCache["player"] = true
+end
+
+local function OnUnitHealth(unit)
+    if not unitCache[unit] then return end  -- O(1) filter
+    ns.Raid.UpdateHealthBar(unit)
+end
+```
+
+The `unitCache` table lookup is O(1). The alternative — checking `UnitInRaid(unit)` or looping over group members — is O(n).
+
+---
+
+### Batching UI Updates
+
+When many units update simultaneously (e.g., a raid-wide AoE), queue updates rather than processing each one immediately:
+
+```lua
+local pendingUpdates = {}
+local updateQueued = false
+
+local function QueueUnitUpdate(unit)
+    pendingUpdates[unit] = true
+    if not updateQueued then
+        updateQueued = true
+        C_Timer.After(0, function()
+            updateQueued = false
+            for u in pairs(pendingUpdates) do
+                ns.Raid.UpdateUnit(u)
+                pendingUpdates[u] = nil
+            end
+        end)
+    end
+end
+```
+
+20 units taking damage from the same spell produces one batch update instead of 20 sequential updates.
+
+---
+
+### Virtual/Recycled Frames for Raid Frames
+
+Creating 40 frames at addon load for each possible raid member is wasteful — especially since most encounters have fewer than 40 members. Use frame pools:
+
+```lua
+local raidFramePool = CreateFramePool("Button", parentFrame, "MyAddonRaidFrameTemplate",
+    function(pool, frame)
+        frame:Hide()
+        frame:ClearAllPoints()
+        frame.unit = nil
+    end
+)
+
+local activeFrames = {}  -- unit -> frame
+
+local function RebuildRaidFrames()
+    -- Release all active frames back to pool
+    for unit, frame in pairs(activeFrames) do
+        raidFramePool:Release(frame)
+    end
+    wipe(activeFrames)
+    
+    -- Acquire frames for current roster
+    local count = GetNumGroupMembers()
+    for i = 1, count do
+        local unit = IsInRaid() and ("raid" .. i) or ("party" .. i)
+        if UnitExists(unit) then
+            local frame = raidFramePool:Acquire()
+            frame.unit = unit
+            -- Position frame...
+            frame:Show()
+            activeFrames[unit] = frame
+        end
+    end
+end
+```
+
+---
+
+### Coroutines for Long Operations
+
+For operations that must scan large datasets (spell book, bag contents, guild roster), use coroutines to spread work across frames without blocking:
+
+```lua
+local function ScanGuildRosterCoroutine()
+    local count = GetNumGuildMembers()
+    for i = 1, count do
+        local name, rank, _, level = GetGuildRosterInfo(i)
+        ns.Guild.ProcessMember(name, rank, level)
+        -- Yield every 20 entries to avoid blocking frames
+        if i % 20 == 0 then
+            coroutine.yield()
+        end
+    end
+end
+
+local scanner = coroutine.create(ScanGuildRosterCoroutine)
+
+local scanFrame = CreateFrame("Frame")
+scanFrame:SetScript("OnUpdate", function(self, elapsed)
+    if coroutine.status(scanner) == "dead" then
+        self:SetScript("OnUpdate", nil)
+        return
+    end
+    coroutine.resume(scanner)
+end)
+```
+
+Note: coroutines are NOT parallel execution — they're cooperative multitasking. The coroutine and the main thread take turns. This avoids a multi-second freeze for large scans at the cost of the scan taking multiple frames.
+
+---
+
+## 14. Performance Rules of Thumb
+
+### Always Do
+
+- Cache all global function references used in hot paths as file-scope locals.
+- Use the addon namespace (`local addonName, ns = ...`) instead of globals.
+- Filter events by unit, spell, or state before doing any real work.
+- Use `hooksecurefunc` for post-hooking secure functions.
+- Check `InCombatLockdown()` before calling `SetAttribute`, `Show()` on secure frames, or reconfiguring action buttons.
+- Unregister events when they are no longer needed.
+- Use `C_Timer.After(0, func)` to batch updates from spammy events.
+- Use `CreateFramePool` / `CreateObjectPool` for frequently-created-and-destroyed widgets.
+- Declare all module-internal functions as `local`.
+- Use the dispatch-table pattern for multi-event handlers.
+
+### Never Do
+
+- Create tables or concatenate strings inside OnUpdate or high-frequency event handlers.
+- Use `RegisterAllEvents()` in production code.
+- Hook Blizzard secure functions by directly replacing their global variable.
+- Access SavedVariables before `ADDON_LOADED`.
+- Call `UnitName("player")`, `GetRealmName()`, or other character-info functions at file load time.
+- Use `SetScript` to replace Blizzard frame handlers without saving and calling the original.
+- Let caches grow unboundedly over a long play session.
+- Put non-trivial logic in `OnUpdate` when an event could trigger it instead.
+- Store large re-queryable data (full item info, spell tooltips) in SavedVariables.
+- Assume API behavior is the same across retail and Classic without checking.
+
+### Judgment Calls
+
+- **Global vs. local for cold paths:** Don't clutter your file header with locals for functions called once. Only cache what's actually in a hot path.
+- **Event vs. OnUpdate for real-time displays:** Animated bars showing health draining in real time legitimately need OnUpdate. Throttle to 0.05s (20fps) for visuals; human eye cannot perceive faster updates for most animations.
+- **Pool tables vs. letting GC handle it:** If profiling shows GC pauses, pool. Otherwise, the GC overhead of occasional table allocation is less costly than the complexity of a pool.
+- **Coroutines for heavy work:** Use them for scans over > 100 items when the scan blocks frames. Don't use them for simple event-response logic.
+
+---
+
+## 15. Pre-Release Checklist
+
+### Architecture and Namespace
+
+- [ ] All addon-internal data is in the private namespace (`local addonName, ns = ...`), not in globals.
+- [ ] The only globals defined are SavedVariables and at most one public API table (e.g., `MyAddon`).
+- [ ] Frame names are only global where required (XML template inheritance, cross-addon communication). All other frames use `nil` as the name argument.
+- [ ] Initialization logic runs inside `ADDON_LOADED` or `PLAYER_LOGIN`, not at file load time.
+- [ ] SavedVariables are not accessed until `ADDON_LOADED` confirms the addon name.
+
+### Lua 5.1 Performance
+
+- [ ] All WoW API functions used in OnUpdate or high-frequency event handlers have local aliases at file scope.
+- [ ] No string concatenation (`..`) inside hot paths; `string.format` used instead.
+- [ ] No table creation (`{}`) inside OnUpdate or per-event handlers unless the table is immediately returned and not retained.
+- [ ] Hot-path inner loops use numeric `for i = 1, n do` rather than `pairs`/`ipairs` where applicable.
+- [ ] Module-private functions are declared `local`.
+
+### Event and OnUpdate Design
+
+- [ ] All polling behavior has been reviewed; each instance either converted to event-driven or documented as requiring OnUpdate with justification.
+- [ ] Every OnUpdate handler has an early-return throttle (`elapsed < threshold`).
+- [ ] OnUpdate handlers are registered/unregistered conditionally based on game state (e.g., only during combat when combat-related).
+- [ ] `COMBAT_LOG_EVENT_UNFILTERED` handler has early-out filters for subevent, sourceGUID, and spellID before doing any real work.
+- [ ] Events are unregistered when no longer needed (especially unit-specific events when the unit is gone).
+
+### Frames and Hooks
+
+- [ ] Blizzard frame handlers are extended with `HookScript`, not replaced with `SetScript`.
+- [ ] Secure functions are hooked with `hooksecurefunc`, not by replacing global variables.
+- [ ] `InCombatLockdown()` is checked before every `SetAttribute` call, `Show()`/`Hide()` on frames with secure children, and every action bar reconfiguration.
+- [ ] Frames that need to be hidden in combat defer the hide to `PLAYER_REGEN_ENABLED`.
+- [ ] `SecureActionButtonTemplate` buttons do not have `OnClick` set via `SetScript` (use `SetAttribute` instead).
+
+### Memory
+
+- [ ] No unbounded caches (all caches have a max size, TTL, or event-based invalidation).
+- [ ] Frames created for repeating content (list rows, buff icons) use `CreateFramePool`.
+- [ ] Closures in event handlers capture only the values they need, not entire parent scopes.
+- [ ] Stale references (units that left the group, frames that were released) are set to `nil` explicitly.
+- [ ] `wipe()` is used to clear tables for reuse rather than assigning a new `{}`.
+
+### SavedVariables
+
+- [ ] SavedVariables contain only user configuration and session-persistent data, not re-queryable game data.
+- [ ] A default-merging function handles schema additions without overwriting user settings.
+- [ ] A schema version field enables safe migration of stored data across addon updates.
+- [ ] SavedVariables are not excessively large (test with a fresh character; load time should be imperceptible).
+
+### Secure Code and Taint
+
+- [ ] No addon global is written from a code path that reads a Blizzard secure value.
+- [ ] No attempt is made to call protected functions (ChangeActionBarPage, EquipItemByName, etc.) from insecure event handlers.
+- [ ] All cross-addon communication goes through the public API table (`MyAddon.DoThing()`), not through direct global access to internal tables.
+
+### Testing and Profiling
+
+- [ ] The addon has been tested in a simulated raid environment (at minimum: enable all addon companions that might affect event spam).
+- [ ] CPU usage has been measured with `scriptProfile` enabled and is within acceptable bounds.
+- [ ] The addon has been tested after a `/reload` and after a full login.
+- [ ] Error-free run confirmed in at least retail and one Classic flavor if targeting both.
+- [ ] `RegisterAllEvents` and other diagnostic code has been removed.
+- [ ] `debugprofilestart`/`debugprofilestop` diagnostic blocks have been removed or guarded behind a debug flag.
+
+### API Compatibility
+
+- [ ] All API calls have been verified against the current FrameXML source on Townlong-Yak.
+- [ ] APIs that differ between retail and Classic variants have compatibility guards.
+- [ ] The `.toc` interface number matches the current patch version.
+- [ ] Any Blizzard API used that is "new since [patch]" has been noted in the addon's changelog.
+
+---
+
+## Appendix A: Complete Code Examples
+
+### Example 1: Full Event-Driven Module Skeleton
+
+```lua
+-- File: Namespace.lua (loaded first)
+local addonName, ns = ...
+ns.Core    = {}
+ns.Events  = {}
+ns.State   = { initialized = false, inCombat = false }
+ns.Cache   = {}
+ns.Config  = {}
+```
+
+```lua
+-- File: Core.lua
+local addonName, ns = ...
+
+-- File-scope locals for hot-path globals
+local GetTime      = GetTime
+local UnitExists   = UnitExists
+local UnitHealth   = UnitHealth
+local UnitHealthMax = UnitHealthMax
+local format       = string.format
+local floor        = math.floor
+
+-- Event dispatch table
+local eventHandlers = {}
+
+eventHandlers.ADDON_LOADED = function(loadedAddon)
+    if loadedAddon ~= addonName then return end
+    -- Initialize SavedVariables
+    MyAddonDB = MyAddonDB or CopyTable(ns.Config.GetDefaults())
+    ns.Config.db = MyAddonDB
+    ns.State.initialized = true
+end
+
+eventHandlers.PLAYER_LOGIN = function()
+    ns.State.playerGUID = UnitGUID("player")
+    ns.State.playerName = UnitName("player")
+    ns.UI.Setup()
+end
+
+eventHandlers.PLAYER_REGEN_DISABLED = function()
+    ns.State.inCombat = true
+    ns.Combat.OnEnter()
+end
+
+eventHandlers.PLAYER_REGEN_ENABLED = function()
+    ns.State.inCombat = false
+    ns.Combat.OnExit()
+    -- Process any deferred out-of-combat work
+    ns.Core.ProcessDeferred()
+end
+
+-- Core event frame
+local coreFrame = CreateFrame("Frame")
+coreFrame:RegisterEvent("ADDON_LOADED")
+coreFrame:RegisterEvent("PLAYER_LOGIN")
+coreFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
+coreFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+
+coreFrame:SetScript("OnEvent", function(self, event, ...)
+    local handler = eventHandlers[event]
+    if handler then handler(...) end
+end)
+
+-- Deferred work queue for operations that must run out of combat
+local deferredQueue = {}
+
+function ns.Core.Defer(func)
+    if not ns.State.inCombat then
+        func()
+    else
+        deferredQueue[#deferredQueue + 1] = func
+    end
+end
+
+function ns.Core.ProcessDeferred()
+    for i = 1, #deferredQueue do
+        local ok, err = pcall(deferredQueue[i])
+        if not ok then
+            print(format("[%s] Deferred error: %s", addonName, err))
+        end
+        deferredQueue[i] = nil
+    end
+end
+```
+
+---
+
+### Example 2: Throttled OnUpdate with Enable/Disable Gating
+
+```lua
+local addonName, ns = ...
+local GetTime = GetTime
+
+local UPDATE_INTERVAL = 0.1  -- 10 FPS for updates
+local lastUpdate      = 0
+local updateEnabled   = false
+
+local function OnUpdate(self, elapsed)
+    local now = GetTime()
+    if now - lastUpdate < UPDATE_INTERVAL then return end
+    lastUpdate = now
+    ns.UI.RefreshAllElements()
+end
+
+local updateFrame = CreateFrame("Frame")
+
+local function EnableUpdates()
+    if not updateEnabled then
+        updateEnabled = true
+        updateFrame:SetScript("OnUpdate", OnUpdate)
+    end
+end
+
+local function DisableUpdates()
+    if updateEnabled then
+        updateEnabled = false
+        updateFrame:SetScript("OnUpdate", nil)
+    end
+end
+
+-- Only update during combat and when the frame is visible
+local gateFrame = CreateFrame("Frame")
+gateFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
+gateFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+
+gateFrame:SetScript("OnEvent", function(self, event)
+    if event == "PLAYER_REGEN_DISABLED" then
+        if ns.UI.mainFrame:IsShown() then
+            EnableUpdates()
+        end
+    elseif event == "PLAYER_REGEN_ENABLED" then
+        DisableUpdates()
+        ns.UI.RefreshAllElements()  -- One final update on combat end
+    end
+end)
+
+-- Also gate on frame visibility
+ns.UI.mainFrame:HookScript("OnShow", function() 
+    if ns.State.inCombat then EnableUpdates() end
+end)
+ns.UI.mainFrame:HookScript("OnHide", DisableUpdates)
+```
+
+---
+
+### Example 3: Safe Local Caching with Event Invalidation
+
+```lua
+local addonName, ns = ...
+
+-- Cache structure: keyed by unit, invalidated by UNIT_AURA
+local auraCache = {}
+
+local function InvalidateUnit(unit)
+    auraCache[unit] = nil
+end
+
+local function GetPlayerAuras(unit)
+    if auraCache[unit] then return auraCache[unit] end
+    
+    -- Build cache entry
+    local auras = {}
+    local i = 1
+    while true do
+        local aura = C_UnitAuras.GetAuraDataByIndex(unit, i, "HELPFUL")
+        if not aura then break end
+        auras[aura.spellId] = aura
+        i = i + 1
+    end
+    auraCache[unit] = auras
+    return auras
+end
+
+-- Invalidate on UNIT_AURA
+local auraFrame = CreateFrame("Frame")
+auraFrame:RegisterEvent("UNIT_AURA")
+auraFrame:SetScript("OnEvent", function(self, event, unit)
+    InvalidateUnit(unit)
+    ns.UI.ScheduleUpdate(unit)
+end)
+
+-- Expose a clean API
+ns.Auras = {
+    GetForUnit = GetPlayerAuras,
+    Invalidate = InvalidateUnit,
+}
+```
+
+---
+
+### Example 4: Frame Pool for Dynamic List
+
+```lua
+local addonName, ns = ...
+
+local listParent = CreateFrame("Frame", nil, UIParent)
+listParent:SetSize(300, 400)
+listParent:SetPoint("CENTER")
+
+-- Pool reset: clear data, hide, unanchor
+local function ResetRow(pool, row)
+    row:Hide()
+    row:ClearAllPoints()
+    row.data = nil
+    row.label:SetText("")
+    row.value:SetText("")
+end
+
+local rowPool = CreateFramePool("Button", listParent, "MyAddonRowTemplate", ResetRow)
+
+local ROW_HEIGHT = 20
+local PADDING    = 2
+
+local activeRows = {}
+
+function ns.List.Populate(dataList)
+    -- Return all rows to pool
+    rowPool:ReleaseAll()
+    wipe(activeRows)
+    
+    -- Populate from data
+    for i, entry in ipairs(dataList) do
+        local row = rowPool:Acquire()
+        row:SetPoint("TOPLEFT", listParent, "TOPLEFT", 0, -(i - 1) * (ROW_HEIGHT + PADDING))
+        row:SetSize(300, ROW_HEIGHT)
+        row.data = entry
+        row.label:SetText(entry.name)
+        row.value:SetText(tostring(entry.value))
+        row:Show()
+        activeRows[i] = row
+    end
+end
+```
+
+---
+
+### Example 5: Cleanup and Unregistration Pattern
+
+```lua
+local addonName, ns = ...
+
+-- Full teardown for a module (e.g., when user disables a feature)
+function ns.Buffs.Disable()
+    -- Stop any OnUpdate
+    if ns.Buffs.updateFrame then
+        ns.Buffs.updateFrame:SetScript("OnUpdate", nil)
+    end
+    
+    -- Unregister events
+    if ns.Buffs.eventFrame then
+        ns.Buffs.eventFrame:UnregisterAllEvents()
+    end
+    
+    -- Release pooled frames
+    if ns.Buffs.framePool then
+        ns.Buffs.framePool:ReleaseAll()
+    end
+    
+    -- Clear caches
+    wipe(ns.Buffs.cache)
+    
+    -- Nil out heavy references
+    ns.Buffs.cache = nil
+    ns.Buffs.activeFrames = nil
+    
+    ns.State.buffsEnabled = false
+end
+```
+
+---
+
+## Appendix B: Quick-Reference: Right Way vs. Wrong Way
+
+| Topic | Wrong | Right |
+|---|---|---|
+| Sharing data across files | Define globals | `local addonName, ns = ...` |
+| Initialization | At file load | `ADDON_LOADED` event handler |
+| Event handling | Long if-elseif chain | Dispatch table `handlers[event]` |
+| Frequent API calls | Global every call | Local alias + cache result |
+| Progress bars | Custom texture width math | Native `StatusBar` widget |
+| Hooking secure functions | Replace global variable | `hooksecurefunc` |
+| Hooking Blizzard frames | `SetScript` (replaces) | `HookScript` (appends) |
+| Combat-time reconfiguration | Call `SetAttribute` directly | Check `InCombatLockdown()` first |
+| Dynamic lists | Create frames on demand | `CreateFramePool` |
+| String building in hot paths | `a .. b .. c` | `string.format` |
+| Table in hot paths | `local t = {}` in handler | Pre-allocated table, `wipe` to reuse |
+| SavedVariables access | At file load | After `ADDON_LOADED` |
+| Per-frame logic | Logic in `OnUpdate` | Events; OnUpdate only for animation |
+
+---
+
+*Guide compiled from Blizzard FrameXML source, Warcraft Wiki (warcraft.wiki.gg), Wowpedia, WoWInterface developer forums, and the Ace3/Blizzard addon development community. Last updated against retail build 12.x / The War Within era. Always verify against the current live FrameXML source for the most current API behavior.*
+
+
+
+## 6. Framework patterns
+
+Reusable architecture from production addons (Peterodox, NexEnhance, BetterButtonAssistant). Pick what fits — no framework is mandatory.
+
+### Event coalescing & debounce
+
+| Technique | Use when |
+|-----------|----------|
+| Self-arming OnUpdate + dirty set | Many units fire same event in one frame |
+| `C_Timer.After(0, fn)` | Batch end-of-frame; settings defer |
+| Named debounce (`bucket:Later` / custom) | Search, resize, repeated user input |
+
+**Anti-patterns:** broad globals (`Narci`, `PlumberGlobals`), `table.remove` mid-dispatch, forced `collectgarbage` after init, god utility files.
+
+### Framework helper mapping (if you use one)
+
+| Need | NexEnhance-style | KkthnxUI-style | Minimal addon |
+|------|------------------|----------------|---------------|
+| Events | `ns:RegisterEvent` | `K:RegisterEvent` / `K:RegisterUnitEvent` | Dispatch table on one frame |
+| Signals | `ns:RegisterCallback` | (custom or port) | Module table callbacks |
+| Debounce | `F.Debounce` | `C_Timer.After(0, …)` | `C_Timer.After` |
+| Pools | `F.CreatePool` | `CreateFramePool` | `CreateFramePool` when profiled |
+| Defaults | `ns:RegisterDefaults` | `Settings.lua` merge | `CopyTable` after `ADDON_LOADED` |
+| Secrets | `F.IsSecret` | `K.IsSecret` | `ns.IsSecret` (§2) |
+
+### WoW layout
+
+- Y positive = up. Center vertical stack: `startY = totalH/2 - buttonSize/2`.
+- Single icon beside button: `SetPoint("LEFT", main, "RIGHT", gap, 0)`.
+
+### Deferred RegisterEvent
+
+`RegisterEvent` from Settings callbacks in combat → `ADDON_ACTION_FORBIDDEN`. Use `C_Timer.After(0, RegisterFn)`.
+
+### Cache invalidation group (spell/bar sensitive)
+
+Wipe together on bar/spec/talent/form events: keybind cache, action slot cache, spell variant cache, spec spell lists.
+
+### Inventory / list incremental refresh
+
+Bag, bank, mail, and roster UIs should **patch dirty slots** and pass a **changeset** to the view — not `FullScan()` on every `BAG_UPDATE` or settings toggle. Full rebuild whitelist: login, container slot count change, stack-merge disable, `needsFinalize` fallback.
+
+See **`wow-addon-shared-patterns.mdc` §10** for data/view split, event ownership, changeset fields, API picker table, and import order.
+
+### Saved-var migration
+
+Migrate **before** `CopyDefaults`; nil old key after migrate.
+
+---
+
+## 7. Comment style
+
+- Explain **why** (Blizzard quirks, taint, secrets, timing) — not narrate obvious code.
+- Match existing module header/separator style (`-- ---------------------------------------------------------------------------`).
+- Personality/snark is OK in code comments only — never locale, changelogs, or user strings.
+- Joke must carry real information.
+
+---
+
+## 8. Extended guides (also on disk)
+
+Section **5** may still carry a long optimization reference. **Secrets** live only in the standalone guide (hub §3 is a summary). Standalone paths:
+
+| Guide | Standalone path (relative to `$ADDONS`) |
+|-------|----------------------------------------|
+| **Secret values** | `AddOns/.cursor/rules/wow-midnight-secret-values-guide.mdc` (synced; NexEnhance copy is sync source today) |
+| **Optimization** | `KkthnxUI/.cursor/rules/wow-addon-optimization-guide.mdc` |
+| **12.0.7 patch audit** | `NexEnhance/.cursor/rules/wow-patch-12-0-7-guide.mdc` |
+| **NexEnhance AGENTS** | `NexEnhance/.agents/AGENTS.md` |
+| **BBA patterns** | `BetterButtonAssistant/.context/patterns-*.md` |
+| **Level20 AGENTS** | `$REF/Level20/AGENTS.md` |
+| **BetterBags AGENTS** | `$REF/Bagforge Resources/BetterBags/AGENTS.md` |
+| **Ellesmere CDM review** | `$REF/EllesmereUI Resources/EllesmereUI/CDM_LAYOUTS_REVIEW.md` |
+| **BetterBags util docs** | `$REF/Bagforge Resources/BetterBags/util/README.md` |
+| **NameplateEnhancer README** | `$REF/NameplateEnhancer/README.md` |
+| **Peterodox Resources** | `$REF/../Peterodox AddOns & Blizzard Resources/Resources/` |
+
+---
+
+## 9. Maintaining & distributing this hub
+
+### Canonical copy
+
+| Role | Location |
+|------|----------|
+| **Workspace hub** | `$ADDONS\.cursor\rules\wow-addon-research-hub.mdc` |
+| **Per-addon copy** | `YourAddon\.cursor\rules\wow-addon-research-hub.mdc` |
+
+Edit **one** canonical file, then sync copies across addons (or use only workspace-level `.cursor/rules/`).
+
+### File map
+
+| File | Purpose |
+|------|---------|
+| `wow-addon-research-hub.mdc` | **This file** — universal hub (§3 = secret **summary**; §5 may still be long) |
+| `wow-addon-optimization-guide.mdc` | Standalone optimization editor copy |
+| `wow-midnight-secret-values-guide.mdc` | Canonical Secret Values guide (docs-driven) |
+| `wow-patch-12-0-7-guide.mdc` | Extended patch audit |
+| `youraddon-conventions.mdc` | Thin per-addon stub — copy from `new-addon-conventions.mdc.template` |
+| `comment-style.mdc`, `peterodox-patterns.mdc` | Optional stubs superseded by §6–§7 |
+
+### Workflow
+
+1. New API/patch discovery → update §4 in this hub; update secret tables in `wow-midnight-secret-values-guide.mdc`.
+2. Secret guide edits → edit `wow-midnight-secret-values-guide.mdc` only; keep hub §3 as a short summary.
+3. Addon-specific roadmap → **only** in that addon's thin `.mdc` (e.g. `kkthnxui-modernization.mdc`).
+4. New addon → copy hub + create thin conventions file; do not fork the secret or optimization guides.
+
+---
+
+## Appendix A. Workspace addon catalog
+
+> **Examples from `$ADDONS` on this machine.** Use as pattern reference when building **new** addons — copy conventions, not namespaces.
+
+### Namespace index
+
+| Addon | Namespace | Module pattern | Secret helpers |
+|-------|-----------|----------------|----------------|
+| **KkthnxUI** | `KkthnxUI[1]=K`, `[2]=C`, `[3]=L` | `K:NewModule`, `K:RegisterEvent` / `K:RegisterUnitEvent` | `K.IsSecret`, `K.NotSecret`, `K.IsSecretTable` |
+| **NexEnhance** | `ns` + `_G.NexEnhance` | `ns:NewModule`, `ns:RegisterEvent` | `F.IsSecret`, `F.NotSecret`, `F.CanAccessValue` |
+| **LatencyGuard** | NexEnhance-style `ns` | Same as NexEnhance | `F.IsSecret` / `F.NotSecret` |
+| **BetterButtonAssistant** | `NS` table | Monolithic + `NS.db` | `rawget(_G,"issecretvalue")` guards |
+| **LedgerGoblin** | (see addon) | Shares NexEnhance rules copies | Same as NexEnhance |
+| **PrecisionEdit**, **!Sentinel** | NexEnhance-style copies | See NexEnhance | Same |
+| **Bagforge** | `ns` + `_G.Bagforge` | `ns:NewModule`, shared Engine | `F.IsSecret` in `Core/Functions.lua` |
+| **AroundTheWorld** | `ATW` (`local _, ATW`) | Monolithic + session cache | Add `ATW.IsSecret` if combat paths grow |
+| **Cap20** | `NS` + `Cap20` global | `NS.RegisterEvent`, trial-gated | Verify trial APIs in Resources |
+| **MountForge** | `ns` + `_G.MountForge` | Core data layer + UI | Secret guards in `Core.lua` |
+| **TokenTrend** | `ns` | Core + Modules + UI | Token APIs — guard money if needed |
+| **SentryLink** | `ns` + signals | `ns:NewModule`, housing APIs | `F.*` in `Core/Util.lua` |
+| **LedgerGoblin** | `ns` (`C`, `F`, `Modules`) | `Core/Events.lua` dispatcher | `Core/Util.lua` helpers |
+| **Bagforge_* plugins** | `addon` table | `Bagforge.API:RegisterCategory` | Parent Bagforge conventions |
+
+### NexEnhance conventions
+
+```lua
+local _, ns = ...
+local C, L, F = ns.C, ns.L, ns.F
+ns:RegisterDefaults({ myModule = { enable = true } })
+local Mod = ns:NewModule("MyModule", "myModule", { group = "misc", title = L["My Module"], order = 30 })
+```
+
+- **Localization:** every UI string in `Core/Locales/enUS.lua` as `L["Key"]`.
+- **Changelog:** sync `CHANGELOG.md` AND `Modules/Miscellaneous/Changelog.lua`.
+- **Plugins:** separate addon, `NexEnhance:RegisterPlugin(spec)`, `API_VERSION` on contract breaks.
+- **Tooltips:** `AddTooltipTitle`, HDR/LBL colors, `FormatTimer` for durations.
+- **Borders:** `F.CreateTooltipBackdrop` / `C.Backdrops.window` — no custom NineSlice.
+- **Quest IDs:** comment names; verify with `/run print(C_QuestLog.IsQuestFlaggedCompleted(id))`.
+- **CVars:** restore any temporary overrides.
+
+---
+
+### KkthnxUI modernization
+
+> Detail: `KkthnxUI/.cursor/rules/kkthnxui-modernization.mdc`
+
+### Reference priority
+
+1. **EllesmereUI** — oUF elements/tags/auras  
+2. **NexEnhance** — module patterns (Reminder, QuickQuest, tooltip, nameplates)  
+3. **Resources 12.0.7** — API truth  
+
+### Removed (do not restore for Midnight)
+
+PulseCD, AuraWatch, oUF_CombatEvent / `RegisterCombatEvent`, FloatingCombatFeedback, Swing bar, combat text modules.
+
+### Nameplate interrupts
+
+Use `Castbar.PostCastInterrupted` + `UNIT_SPELLCAST_*` — not CLEU.
+
+### Event API
+
+- `K:RegisterEvent(event, func)` — global only  
+- `K:RegisterUnitEvent(event, func, unit1, unit2)` — unit-scoped  
+- Combat-deferred registration in `Init.lua`  
+
+### Port priorities (from NexEnhance)
+
+1. Buff Reminder — `GetPlayerAuraBySpellID`, pre-combat snapshot, preview command, glow on border  
+2. QuickQuest  
+3. Tooltip split  
+4. Nameplates → submodules  
+5. Engine callbacks when GUI live-updates need them  
+
+### Pending
+
+`MissingStats.lua` — audit secret stat APIs before re-enable.
+
+### Completed
+
+PulseCD/AuraWatch/CombatEvent removal; RegisterUnitEvent split; Midnight loot/cooldown/GUID fixes; tag caches; Reminder `C_Timer.After(0)` batching.
+
+---
+
+### BetterButtonAssistant
+
+**Load order (.toc):** `Constants` → `Functions` → `Range` → `Config` → `BetterButtonAssistant.lua`
+
+- **NS.Hotkeys** keyed by spell ID string; no item keybind paths.  
+- **Per-spec:** `NS.db.specSettings[classID-specID]`; defaults in `NS.SpecDefaults` only.  
+- **Companions:** lazy `EnsureX`, register events only while enabled, `PositionCompanionGroup` for layout.  
+- **Interrupt:** `RegisterUnitEvent` on target/focus/auto; secret `notInterruptible` → `SetAlphaFromBoolean`; glow fail-closed (`readiness == true` and `canKick == true`).  
+- **Cooldown:** `RenderCooldownReadiness` — NeverSecret `isActive` then DurationObject swipe.  
+- **Icon art:** `BuildIconFrameSkin`, mask `64/45`, border `46/45`, cooldown inset, `ActionButtonSpellAlertTemplate` glow.  
+- **LibRangeCheck-3.0** embedded; item fallback in `NS.Range`.  
+- **Settings:** Blizzard `Register*` helpers only; section headers via `AddSectionHeader`.
+
+---
+
+### LatencyGuard
+
+NexEnhance-style `ns` module skeleton. **Spell Queue:** `SpellQueueWindow` protected in combat — defer to `PLAYER_REGEN_ENABLED`. Poll `GetNetStats` ~30s; clamp 100–400ms with hysteresis.
+
+---
+
+## Appendix B. Reference library catalog
+
+**Root:** `$REF\`
+
+Personal reference library — not loaded by WoW unless copied to `$ADDONS\`. Use for patterns, ports, and API archaeology.
+
+### UI frameworks & unit frames
+
+| Folder | Use when |
+|--------|----------|
+| **KkthnxUI Resources** (`$KKRESOURCES`) | **Primary:** NDui, ElvUI-main, Ellesmere suite, HydraUI, Peterodox, ATT — see `wow-kkthnxui-resources-guide.mdc` |
+| **EllesmereUI Resources** | oUF fork, CDM/cooldown manager hooks, buff reminders, bags/minimap standalone slices |
+| **ElvUI-main** | ElvUI architecture, skinning, module layout |
+| **HydraUI** | Alternative full UI reference |
+| **Inomena-master** | UI reference |
+| **EUIStandaloneMinimap / EUIStandaloneBags / EUIStandaloneAuraBuffReminders** | Extracted Ellesmere features (minimap, bags, buff reminder) |
+
+### Nameplates & combat feedback
+
+| Folder | Use when |
+|--------|----------|
+| **NameplateEnhancer** | Blizzard 12.0+ nameplate **extension** (not replacement); modular `Core/` + `Modules/`; `C_TooltipInfo` vs tooltip scan; secret `UnitName` guards (v1.2+) |
+| **RareAlert** | Vignette-based rare/chest alerts; TomTom integration; spawn log UX |
+| **RareScanner** | Alternative rare framework + guide POI data |
+| **Coolinator** | Cooldown-related reference |
+
+### Bags & inventory
+
+| Folder | Use when |
+|--------|----------|
+| **Bag AddOn Sources** | BetterBags, Baganator upstream |
+| **Bagforge Resources** | BetterBags, NDui, Pawn, Narcissus — bag/item UX |
+| **BetterBags_Bears_Ultimate / BetterBags_Fishing / BetterBags_WorldEvents** | BetterBags plugin examples |
+| **DecorForge Resources** | HandyNotes, TomTom, CanIMogIt, ItemEra, HousingDecorGuide, Narcissus |
+
+### Assisted combat & action bars
+
+| Folder | Use when |
+|--------|----------|
+| **BetterAssistant** | Range estimation, proc glow, interrupt detection (BBA ported from here) |
+| **TrinketTracker** | Trinket slot 13/14 tracker, Edit Mode anchor, Masque — compare to BBA/Kkthnx companions |
+| **EnhanceQoL** | QoL module ideas |
+
+### Quest, maps, mounts, decor
+
+| Folder | Use when |
+|--------|----------|
+| **MountForge / MountForge Data Help** | Mount Route Planner — `MRP_API` public surface; secret GUID/name guards in delves (changelog) |
+| **MountJournalEnhanced** | Mount journal UX |
+| **DecorForge Resources** | Housing decor / collection helpers |
+| **Plumber** (top-level copy) | May duplicate Peterodox folder — prefer `Peterodox AddOns & Blizzard Resources\Plumber` |
+
+### Peterodox & Blizzard source
+
+| Folder | Use when |
+|--------|----------|
+| **Peterodox AddOns & Blizzard Resources** | Plumber, DialogueUI, Narcissus + **`Resources/`** (second local Blizzard 12.0.7 tree) |
+| **Cap20 Resoureces 2** | Level20, BetterBags, NDui, Plumber, Pawn, DialogueUI, Narcissus, Brihan_* trial-suppression addons |
+
+### Level-20 / trial / API tooling
+
+| Folder | Use when |
+|--------|----------|
+| **Level20** | Level-20 helper addon; **`tools/blizzard_api_docs.lua`**; `AGENTS.md` unit API notes |
+| **Cap20 Resoureces 2\Level20** | Duplicate of Level20 tree |
+
+### Utilities, assets, misc
+
+| Folder | Use when |
+|--------|----------|
+| **BLPConverter-main** | Texture BLP conversion pipeline |
+| **WoW-Font-Changer-master** | Font tooling |
+| **assets** | Shared media |
+| **Border** | Border art experiments |
+| **AllTheThings** | Collection tracking data patterns |
+| **Leatrix_Plus** | Classic QoL feature reference |
+| **BugSack / !BugGrabber** | Error capture patterns |
+| **RestoreAuctionSoldNotification** | Auction UI hook reference |
+| **DoorCam** | Camera utility |
+| **NvidiaShaderCleanup** | Shader cleanup tool (non-addon) |
+
+---
+
+## Appendix C. Extracted research notes
+
+Condensed from Misc Junk Folder docs worth citing without opening the tree.
+
+### BetterBags (`Bagforge Resources/BetterBags/AGENTS.md`)
+
+- **Evidence-first:** never implement without observing API in Resources or our addon code.
+- **Pattern learning:** update `.context/patterns.md` when discovering new abstractions (if `.context` exists in that checkout).
+- **Luacheck** before finish; add new WoW globals to `.luacheckrc`.
+- **Util module:** `bucket:Later(name, delay, func)` for debounce; query parser for bag search AST; interval tree for ilvl ranges — see `util/README.md`.
+
+### EllesmereUI CDM Spell Layouts (`CDM_LAYOUTS_REVIEW.md`)
+
+Cooldown Manager = Blizzard's native cooldown viewer (Essential / Utility / Tracked Buffs). Ellesmere **diverts** live viewer frames onto custom bars via `RebuildSpellRouteMap` + `ResolveCDIDToBar`.
+
+Key concepts for any CDM-style work:
+
+- **Bar definitions** in EUI profile; **spell assignments** in layout profile (`spellAssignments.profiles[layout].specProfiles[spec].barSpells`).
+- **Ghost bar** (`__ghost_cd`) hides spells; route priority: ghost > custom CD bars > default bars.
+- **Both-state hazard:** spell must live on exactly one bar; `assignedSpells` sync from live icons can duplicate entries — guard ghosted / claimed-elsewhere spells.
+- **Import/export:** never export/import ghost bar; `_importGhostMode` one-time ghost-untracked on import.
+- **Secret-value guards** required in `MigrateSpecToBarFilterModelV6` and live tracked-set union.
+
+Relevant to KkthnxUI only if porting CDM-style cooldown bars — oUF/actionbar work is separate.
+
+### NameplateEnhancer (Midnight nameplate strategy)
+
+- Builds on **Blizzard 12.0 nameplate driver** — do not replace driver frames.
+- Basic buff/name/size settings: **ESC → Gameplay → Nameplates** (protected data).
+- Module split: `Core/{Init,Defaults,Database,Commands,Events}` + `Modules/{HealthBar,CastBar,QuestIcon,...}`.
+- **v1.2:** fixed `UnitName()` secret comparison crash in quest custom names.
+- **v1.1.2:** replaced tooltip scanning with **`C_TooltipInfo`** for subtitles (~10× faster).
+- Role icons **disabled** — API restrictions; use Blizzard setting instead.
+- Compare to KkthnxUI `Nameplates.lua` monolith → candidate submodule split target (NexEnhance pattern).
+
+### Mount Route Planner (secret-value lesson)
+
+Changelog documents **restricted-identity errors** when nearby rare alerts used secret GUIDs/names in delves. Pattern: guard identity reads; fail gracefully; public `MRP_API` / `MRPData_API` for external consumers.
+
+### RareAlert
+
+Vignette-driven rare/chest discovery; emphasizes **fast one-click** navigation (map waypoint + TomTom) when multiple spawns fire — UX pattern for world-event alerts, not combat-log based.
+
+### Cap20 / Brihan addons
+
+Trial/subscription suppression patterns (Traveler's Log, upgrade dialogs) — useful if KkthnxUI automation touches restricted-account UI; separate from retail raid UI.
+
+### Duplicate Blizzard Resources
+
+Three local API trees may exist:
+
+1. `$RESOURCES` (primary — beside WoW install)
+2. `$REF\..\Peterodox AddOns & Blizzard Resources\Resources\`
+3. `$REF\Level20` → `../../../BlizzardInterfaceCode` (if cloned)
+
+Prefer **#1** for AddOns work; use others when diffing or when Level20 CLI is handy.

@@ -1,0 +1,323 @@
+---
+description: KkthnxUI Resources folder — full UI addon study (NDui, ElvUI, EllesmereUI, HydraUI, Peterodox, ATT). Read before porting skins, movers, settings, chat, minimap, or engine patterns into any Kkthnx-ecosystem addon.
+alwaysApply: false
+---
+
+# KkthnxUI Resources — Reference Study Guide
+
+**Path:** `$KKRESOURCES` → `C:\Users\Administrator\Desktop\KkthnxUI Resources`
+
+Living notes from **file-backed** reads (2026-07-07). No guessing — re-read sources when Blizzard ships a new interface.
+
+**Related:** `wow-addon-reference-library.mdc` (cross-addon backlog), `wow-datatext-reference.mdc` (Friends/Guild/FPS patterns), `wow-addon-shared-patterns.mdc` (lifecycle), per-addon `{addon}-conventions.mdc`.
+
+**Namesake addon (not in this folder):** installed **KkthnxUI** at  
+`$ADDONS\KkthnxUI` (v10.7.1+, Interface `120005`+). Same lineage as NDui (`K`/`C`/`L` vs `B`/`C`/`L`/`DB`). Ecosystem addons (NexEnhance, Bagforge, Cap20) align closer to KkthnxUI + Ellesmere than to Hydra monolith.
+
+**API truth:** `$RESOURCES` (`Resources 12.0.7` beside WoW install)
+
+---
+
+## 1. Folder inventory
+
+| Top-level | Role | Interface (TOC) | Primary study value |
+|-----------|------|-----------------|---------------------|
+| **NDui** | Full UI (KkthnxUI-family) | `120007` | Infobar, skins loader, movers, `B:RegisterModule` |
+| **ElvUI-main** | Full UI (Ace3) | `120007` | Staggered profile refresh, movers, Skins module, secret tags |
+| **EllesmereUI** + 17 children | Modular Midnight suite | `120000`–`120007` | Secrets, CDM, Unlock Mode, central `EllesmereUIDB` |
+| **HydraUI** | Full UI monolith | `110207, 120000` | DataText registry, custom GUI (older; weak Midnight) |
+| **Peterodox AddOns & Blizzard Resources** | Plumber, DialogueUI, Narcissus | `120005, 120007` | CallbackRegistry, LOD Blizzard hooks, TransitionAPI |
+| **AllTheThings** | Collection tracker | incl. `120007` | Runner, single-flight Callback, combat queue — not UI skins |
+
+---
+
+## 2. Architectural families (pick one model; do not mix blindly)
+
+### A. NDui / KkthnxUI lineage (`ns` slots)
+
+| | **NDui** (`NDui\Init.lua`) | **KkthnxUI** (`AddOns\KkthnxUI\Init.lua`) | **NexEnhance** |
+|--|---------------------------|-------------------------------------------|----------------|
+| Namespace | `ns[1..4]` → `B,C,L,DB` | `KkthnxUI[1..3]` → `K,C,L` | `local _, ns = ...` |
+| Module API | `B:RegisterModule` + `OnLogin` | `K:NewModule` + `Core\Loading.lua` | `ns:NewModule` + `OnEnable` |
+| Events | Single `host` frame, multi-callback map | Per-module / K helpers | `Engine` dispatcher + `TrackEvent` |
+| Settings | `NDuiADB` + `NDuiPDB[1..5]` + `NDuiDB` | `KkthnxUIDB` sparse delta merge | `ns.db` + `RegisterDefaults` |
+| GUI | Custom `Core\GUI.lua` | Custom `Core\GUI.lua` + categories | Blizzard Settings canvas |
+
+**NDui event bus** (`Init.lua`): `B:RegisterEvent(event, func, unit1?, unit2?)` — still has `"CLEU"` → `COMBAT_LOG_EVENT_UNFILTERED` alias (legacy; Midnight addons should use unit events).
+
+**KkthnxUI database** (`Core\Loading.lua`): schema migrations, **sparse SV** — values equal to defaults are pruned from `KkthnxUIDB` to shrink saves.
+
+### B. ElvUI (AceAddon + AceDB)
+
+- Global `ElvUI` = `{E, L, V, P, G}` (`Game\Shared\General\Initialize.lua`).
+- Submodules: `E:NewModule('Skins', 'AceHook-3.0', ...)`.
+- Registration: `E:RegisterModule(name)` → `Initialize()` at boot, not Ace `OnEnable`.
+- **AceDB:** `ElvDB` + `ElvPrivateDB` + raw `ElvCharacterDB`.
+- **Staggered profile apply** (`Core.lua`): `StaggeredUpdateAll` chains `UpdateLayout`, `UpdateActionBars`, … via `E:Delay(0.02)` — avoids one-frame hitch on profile swap.
+
+### C. EllesmereUI suite (Lite framework)
+
+- Core: `EllesmereUI\EllesmereUI_Lite.lua` — `EUILite.NewAddon`, per-addon event frames (no CallbackHandler).
+- **Central DB:** `EllesmereUIDB.profiles[name].addons[folder]` via `EUILite.NewDB`.
+- Child addons: `## Dependencies: EllesmereUI`, each `OnInitialize` / `OnEnable`.
+- **Unlock Mode:** `RegisterUnlockElements` — plugin-style mover metadata (`getFrame`, `savePosition`, `loadPosition`).
+- **Blizzard Settings:** `RegisterCanvasLayoutCategory` stub → opens custom panel (combat guard).
+
+### D. HydraUI (flat monolith)
+
+- `Elements\Initialize.lua` → `PLAYER_ENTERING_WORLD` → `LoadModules()`.
+- `HydraUI:AddDataText(name, enable, disable, update)` — see `wow-datatext-reference.mdc` §HydraUI.
+- Custom GUI + AceSerializer profiles; **no** secret guards in tree studied.
+
+### E. Peterodox (Plumber pattern)
+
+- `local addonName, addon = ...` in `Initialization.lua`; globals `PlumberGlobals`, `addon.API`.
+- **CallbackRegistry** for `SettingChanged.*` and `RegisterAddOnLoadedCallback("Blizzard_*", fn)`.
+- Flat `Modules\*.lua` in TOC — feature modules, not `ns:NewModule`.
+
+---
+
+## 3. UI toolkit patterns (verified)
+
+### Backdrop / border / shadow
+
+| Source | API | Files |
+|--------|-----|-------|
+| **NDui** | `B:SetBD`, `B.CreateBDFrame`, `B:StripTextures` | `NDui\Core\Functions.lua` |
+| **ElvUI** | `S:HandleFrame`, NineSlice templates, `SetTemplate` | `Game\Shared\Modules\Skins\Skins.lua` |
+| **Ellesmere** | `MakeBorder`, `PanelPP`, `DisablePixelSnap` | `EllesmereUI_Widgets.lua` |
+| **NexEnhance** | `F.CreateTooltipBackdrop`, `C.Backdrops.window` | `$ADDONS\NexEnhance\Core/Functions.lua` |
+
+**Lesson:** NDui/ElvUI strip Blizzard art then apply uniform BD. NexEnhance standardised on **stock tooltip border art** — keep that unless a module needs NDui-style flat panels.
+
+### Pixel scale / UIScale
+
+| Source | Pattern |
+|--------|---------|
+| **NDui** | `B:SetupUIScale()` → `C.mult` from 768/screen height (`Init.lua`) |
+| **ElvUI** | `E.perfect`, `E.mult` in `PixelPerfect.lua`; defer `UIParent:SetScale` in combat via `RegisterEventForObject('PLAYER_REGEN_ENABLED', ...)` |
+| **Ellesmere** | Early scale in `EllesmereUI_Startup.lua`; `EllesmereUI.PP.UpdateMult` |
+| **Hydra** | CVar `uiScale` only — no mult helper |
+| **NexEnhance** | `Modules/Miscellaneous/UIScale.lua` — global scale + `C.Mult` |
+
+**Lesson:** All serious UIs defer scale/parent changes in combat. NexEnhance already hit this class of bug — copy **defer-to-regen** not “call SetScale anyway”.
+
+### Fonts / 12.0.7 slug shadows
+
+| Source | Pattern |
+|--------|---------|
+| **ElvUI** | `E:GenerateFontFamily`, `E:SetFontShadow` workaround (`Initialize.lua` ~382) |
+| **NexEnhance** | `F.CreatePlainFS` + manual shadow duplicate |
+| **KkthnxUI** | Font pipeline in `FontStyles.xml` + media |
+
+### Tooltips
+
+| Source | Pattern |
+|--------|---------|
+| **NDui** | `Modules\Tooltip\` reskin + secret-aware chat |
+| **ElvUI** | `TT:SecureHook('GameTooltip_...')` in flavor Skins |
+| **Hydra** | `anchor:SetTooltip()` — flip above/below by screen half |
+| **NexEnhance** | `InstallSecretTooltipGuards`, HDR/LBL palette, `FormatTimer` |
+
+---
+
+## 4. Skins & hooks (how each UI touches Blizzard)
+
+### NDui three-queue loader (`Modules\Skins\Skins.lua`)
+
+1. `C.defaultThemes` — run immediately at `OnLogin`.
+2. `C.themes["Blizzard_AchievementUI"]` — on `ADDON_LOADED` if LOD.
+3. `C.otherSkins` via `S:RegisterSkin(addonName, func)`.
+
+Skip entire pipeline if Aurora loaded. Toggle: `C.db["Skins"]["BlizzardSkins"]`.
+
+**Typical skin file:** `StripTextures` → `SetBD` → `ReskinTab` / `ReskinClose`.
+
+### ElvUI Skins module
+
+- `S.addonsToLoad[addonName]` deferred until `ADDON_LOADED` or `S:Initialize()`.
+- `frame.IsSkinned = true` guard on every handler.
+- **`hooksecurefunc`** for `SetPoint`/`SetSize` when direct calls would taint (comment in `Skins.lua` ~147).
+- **`HookScript`** / **`SecureHookScript`** for append-only behavior.
+- Blizzard Edit Mode: skin only — `Game\Mainline\Skins\EditorManager.lua`.
+
+### Ellesmere
+
+- Separate `EllesmereUIBlizzardSkin` addon; weak-key side tables on frames (never `frame._key =` on nameplates).
+
+### Ecosystem rule
+
+- **Blizzard frames:** `HookScript` / `hooksecurefunc` only (`wow-addon-shared-patterns.mdc` §6).
+- **Load-on-demand:** `RegisterAddOnLoadedCallback("Blizzard_Bank", …)` — Plumber/NDui/ElvUI all defer.
+
+---
+
+## 5. Movers & Edit Mode
+
+| UI | Mechanism | Storage | Combat |
+|----|-----------|---------|--------|
+| **NDui** | `B:Mover`, `B:BlizzFrameMover` hooks `SetPoint` | `C.db["Mover"]` | Drag blocked; regen defer in `Mover.lua` |
+| **ElvUI** | `E:CreateMover` + LibSimpleSticky | `E.db.movers` strings | `E:AlertCombat()` on drag; config mode closes in combat |
+| **Ellesmere** | `RegisterUnlockElements` overlay | profile unlock layout | combat guard on options open |
+| **Hydra** | `ToggleMovers`, colon position strings | `Profile.Move` | combat blocked |
+| **NexEnhance** | LibEditMode + `F.CreateMover` | `ns.db.movers` | defer hide/show on secure children |
+
+**ElvUI note:** `E.EditorMode` Ace module declared in `Initialize.lua` but **no implementation file** in this checkout — Edit Mode = `E.hasEditMode` conditionals + `EditorManager.lua` skin.
+
+**NexEnhance lesson:** Ellesmere’s **per-element unlock registration** is the best reference if LibEditMode needs richer anchor metadata (Stats `GlueUnderMinimap` pattern).
+
+---
+
+## 6. Settings & profiles
+
+| UI | Store | Live apply | Export |
+|----|-------|------------|--------|
+| **NDui** | 5 `NDuiPDB` slots + `ProfileIndex` map | Often `/reload` | `ProfileGUI.lua` |
+| **ElvUI** | AceDB profiles + private char DB | Staggered refresh (no full reload) | `Distributor.lua` AceComm |
+| **Ellesmere** | `EllesmereUIDB.profiles[].addons[]` | Reload popup for some changes | LibDeflate + custom serializer |
+| **Hydra** | `HydraUIProfiles` sparse | Reload-heavy | AceSerializer + LibDeflate |
+| **KkthnxUI** | Single `KkthnxUIDB` sparse delta | Module `OnSettingChanged` where wired | `ProfileService.lua` |
+| **NexEnhance** | `NexEnhanceDB` + profiles | `OnSettingChanged` + callback bus | AceSerializer-style export in profiles module |
+
+**KkthnxUI sparse delta** (`Loading.lua`): on load, values matching defaults are **removed** from SavedVariables; runtime `C` is merged copy. NexEnhance `RegisterDefaults` merge is similar but keeps explicit keys — both valid.
+
+---
+
+## 7. Chat, minimap, infobar (beyond DataText)
+
+### NDui Infobar (`Modules\Infobar\Core.lua`)
+
+- `INFO:RegisterInfobar(name, point)` — token string `InfoStrLeft` / `InfoStrRight` **or** custom anchors from `Config\Modules.lua`.
+- Background chrome: `NDuiLeftInfobar` / `NDuiRightInfobar` mover frames.
+
+### NDui Minimap (`Modules\Maps\Minimap.lua`)
+
+- Square mask, `B.Mover`, `hooksecurefunc(Minimap, "SetPoint")` anchor lock.
+- **RecycleBin** — minimap button collector; `NDuiADB["IgnoredButtons"]`.
+
+### NDui Chat (`Modules\Chat\Core.lua`)
+
+- Per-frame `SkinChat`: `SetBD`, editbox reposition, `chatStyle=classic`.
+- **Chatbar** — `SecureActionButtonTemplate` channel buttons.
+- Lock mode: `hooksecurefunc(ChatFrame1, "SetPoint", ...)`.
+
+### NexEnhance overlap
+
+- Chat: sticky whisper, filters, URL, tab cycle — study NDui/Kkthnx **SecureActionButtonTemplate** chatbar before adding channel bar.
+- Minimap: NexEnhance hooks Stats/Clock under minimap; NDui recycles third-party buttons — different goals.
+
+---
+
+## 8. Combat lockdown & deferral
+
+| Pattern | Example location |
+|---------|------------------|
+| Flag + `PLAYER_REGEN_ENABLED` one-shot | ElvUI `ActionBars.lua` (`NeedsUpdateButtonSettings`) |
+| `RegisterEventForObject` regen | ElvUI `PixelPerfect.lua` |
+| Close GUI + hide movers on `PLAYER_REGEN_DISABLED` | ElvUI `API.lua` |
+| Infobar click → `ERR_NOT_IN_COMBAT` | NDui Infobar modules |
+| UF click-cast defer | NDui `Modules\UFs\Raid.lua` (`UF.DelayClickSets`) |
+| `ns:AfterCombatCallback` | NexEnhance `Core/Engine.lua` — **reference impl**; port pattern to other engines |
+
+**Do not port:** NDui CLEU alias for new features.
+
+---
+
+## 9. Performance (verified patterns)
+
+| Technique | Where | Ecosystem status |
+|-----------|-------|-------------------|
+| File-scope API locals | All UIs | **Standard** (`wow-addon-shared-patterns.mdc` §6) |
+| `wipe()` reuse | ElvUI stagger, NDui skin queues | **Standard** |
+| Staggered profile updates | ElvUI `StaggeredUpdateAll` | Partial in NexEnhance/KkthnxUI — no global stagger bus yet |
+| `C_Timer.After(0)` batch | NDui infobar, Plumber | NexEnhance: `F.Debounce`; replicate debounce elsewhere |
+| Single-flight callback | ATT `Callback(fn)` | Partial — debounce covers most |
+| Frame/object pools | EUI nameplates, Plumber | NexEnhance: `F.CreatePool` |
+| `CreateRunner` frame budget | ATT `lib/Runner.lua` | NexEnhance: `Core/Runner.lua` |
+| Tooltip throttle while hovered | NexEnhance Stats/Clock | **Pattern to copy** (5s memory / 30s clock) |
+| NDui System 1s tooltip rebuild while hovered | NDui Infobar | **Anti-pattern** — do not copy |
+
+---
+
+## 10. Midnight / Secret readiness by source
+
+| Source | Secret handling | Ecosystem should |
+|--------|-----------------|------------------|
+| **EllesmereUI** | Extensive oUF + widget routing | Primary UF/CDM reference |
+| **ElvUI 120007** | `E.IsSecretValue` from oUF; tag guards | Tags/tooltips when porting ElvUI ideas |
+| **KkthnxUI** | `K.IsSecret`, `K.UnitIsUnit`, `K.BooleanIsTrue` in `Functions.lua` | Mirror with local `IsSecret` / `SafeUnitIsUnit` helpers |
+| **NDui** | `B:IsSecretValue`, chat lockdown on `SendChatMessage` | Chat/social paths |
+| **HydraUI** | None found | Display-only patterns only |
+| **Plumber** | `C_Secrets` usage in modules | API research hints |
+
+---
+
+## 11. Ecosystem alignment matrix
+
+| Concern | Best reference in folder | NexEnhance (reference impl) |
+|---------|--------------------------|------------------|
+| Modular QoL + Blizzard Settings | KkthnxUI (installed) / self | `ns:NewModule`, Settings builder |
+| Midnight combat display | EllesmereUI + ElvUI tags | `F.*` secret helpers, DurationObject partial |
+| Skin LOD Blizzard frames | NDui `C.themes` + ElvUI `S.addonsToLoad` | Per-module `RegisterAddOnLoadedCallback` |
+| Profile export | Ellesmere `Profiles.lua`, Kkthnx `ProfileService` | Profiles module |
+| Mover UX | Ellesmere Unlock + ElvUI sticky | LibEditMode |
+| Engine lifecycle | Plumber CallbackRegistry, ATT OnReady | Engine + callback bus |
+| DataText social | NDui panels, ElvUI menus, Hydra registry | Hook micro buttons — see `wow-datatext-reference.mdc` |
+| Collection / DB scale | AllTheThings | **Not applicable** — never port ATT data layer |
+
+---
+
+## 12. General adoption backlog (UI-wide)
+
+Prioritize only when building the feature — all items traced to files above.
+
+| Priority | Pattern | Source |
+|----------|---------|--------|
+| P1 | **Staggered settings apply** for heavy modules (avoid hitch on profile swap) | ElvUI `StaggeredUpdateAll` |
+| P1 | **Sparse SV prune** optional pass on export/size-sensitive keys | KkthnxUI `Loading.lua` delta |
+| P2 | **Smart tooltip anchor** (flip by screen half) | Hydra `DataTexts.lua` `SetTooltip` |
+| P2 | **NDui-style minimap button recycler** (if minimap clutter returns) | NDui `Minimap.lua` RecycleBin |
+| P2 | **Unlock element registry** metadata API | Ellesmere `EUI_UnlockMode.lua` |
+| P3 | **ElvUI `RegisterEventForObject`** multiplexer | ElvUI `Core.lua` — only if event fan-out grows |
+| P3 | **NDui `B:CooldownOnUpdate` 0.1s gate** | `NDui\Core\Functions.lua` — for new OnUpdate modules |
+
+---
+
+## 13. Anti-patterns in this folder (do not port)
+
+| Anti-pattern | Seen in |
+|--------------|---------|
+| `ReloadUI()` as default settings apply | Hydra, NDui profile swaps |
+| Full tooltip rebuild every 1s while hovered | NDui Infobar System |
+| CLEU registration for new logic | NDui `Init.lua` alias |
+| Globals for addon state | `HydraUIGlobal`, `PlumberGlobals`, `ElvUI` |
+| Monolithic 8k–12k files | Ellesmere core lua |
+| No secret guards on roster/chat | Hydra DataTexts |
+| Friends single `gameAccountInfo` only | Hydra `Friends.lua` |
+| `SetScript` replacing Blizzard handlers | Any unverified skin file — prefer HookScript |
+
+---
+
+## 14. When to read which subtree
+
+| Task | Open first |
+|------|------------|
+| New Blizzard frame skin | NDui `Modules\Skins\Blizzard\` + ElvUI `Mainline\Skins\` |
+| Chat QoL | NDui `Modules\Chat\`, KkthnxUI `Modules\Chat\` |
+| Minimap layout | NDui `Maps\Minimap.lua`, EllesmereUIMinimap |
+| Unit frames / nameplates | EllesmereUIUnitFrames, KkthnxUI `Modules\UnitFrames\` |
+| Cooldown / CDM | EllesmereUICooldownManager |
+| Automation / QoL modules | KkthnxUI `Modules\Automation\`, Plumber `Modules\` |
+| Profile migration | KkthnxUI `Loading.lua`, Ellesmere `Profiles.lua`, ElvUI `Core.lua` |
+| Performance audit | ATT `lib\Runner.lua`, ElvUI stagger |
+| DataText only | `wow-datatext-reference.mdc` |
+
+---
+
+## 15. Research log
+
+| Date | Scope |
+|------|--------|
+| 2026-07-07 | Full folder catalog; NDui Init/GUI/Skins/Infobar/Maps/Chat; ElvUI Initialize/Core/Movers/Skins; Ellesmere Lite/Unlock; Hydra DataTexts; Peterodox Plumber init; KkthnxUI Loading/Functions (installed); ATT presence |
+
+*Re-audit when `Interface: 120008+` ships or Desktop folder adds/removes projects.*
