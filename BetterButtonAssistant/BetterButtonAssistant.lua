@@ -110,10 +110,10 @@ local RANGE_READOUT_CAP = 40
 -- ---------------------------------------------------------------------
 -- UI  (MODULE: UI — candidate for Modules/UI.lua)
 -- ---------------------------------------------------------------------
-local addonFrame = NS.CreateFrame("Frame", "BetterAssistantEventFrame")
+-- The event frame lives in Core/Events.lua; alias it for the many call sites here.
+local addonFrame = NS.addonFrame
 local frame = NS.CreateFrame("Frame", "BetterAssistantFrame", NS.UIParent, "BackdropTemplate")
 NS.frame = frame
-NS.addonFrame = addonFrame
 
 frame:SetPoint("CENTER", NS.UIParent, "CENTER", 0, -120)
 frame:SetMovable(true)
@@ -240,17 +240,6 @@ local function SkinButton(b)
 		b.iconMask = nil
 	end
 end
-
-local updateDriver = NS.CreateFrame("Frame")
-local pendingUpdate = false
-updateDriver:Hide()
-updateDriver:SetScript("OnUpdate", function(self, elapsed)
-	if pendingUpdate then
-		pendingUpdate = false
-		self:Hide()
-		NS.UpdateNow()
-	end
-end)
 
 local function SafeSetCooldown(cooldown, startTime, duration, modRate)
 	if not startTime or not duration then
@@ -3552,43 +3541,8 @@ end
 
 -- Polling rate for the current combat state: the fast rate in combat, a slower
 -- rate out of combat to cut idle CPU. Floored at 0.05s.
-local function DesiredTickRate()
-	local rate = NS.db.updateRate or 0.12
-	if not NS.UnitAffectingCombat("player") then
-		local ooc = NS.db.updateRateOOC or 0.25
-		if ooc > rate then
-			rate = ooc
-		end
-	end
-	if rate < 0.05 then
-		rate = 0.05
-	end
-	return rate
-end
-
--- Starts/refreshes the ticker, restarting it only when the desired rate changed
--- (e.g. on entering/leaving combat) so we don't churn timers needlessly.
-local function StopTicker()
-	if NS.ticker then
-		NS.ticker:Cancel()
-		NS.ticker = nil
-		NS.tickerRate = nil
-	end
-end
-
-local function StartTicker()
-	local rate = DesiredTickRate()
-	if NS.ticker then
-		if NS.tickerRate == rate then
-			return
-		end
-		NS.ticker:Cancel()
-		NS.ticker = nil
-	end
-
-	NS.tickerRate = rate
-	NS.ticker = NS.C_Timer_NewTicker(rate, NS.UpdateNow)
-end
+-- Ticker start/stop lives in Core/Ticker.lua (NS.Ticker.Start / .Stop).
+local Ticker = NS.Ticker
 
 -- True while mounted, or in a druid travel/flight form (treated as mounted travel
 -- for the hide-when-mounted option). All inputs are the player's own state.
@@ -3613,7 +3567,7 @@ function NS.UpdateVisibility()
 
 	local function HideFrame()
 		f:Hide()
-		StopTicker()
+		Ticker.Stop()
 		if NS.UpdateCooldownEventRegistration then
 			NS.UpdateCooldownEventRegistration()
 		end
@@ -3673,9 +3627,9 @@ function NS.UpdateVisibility()
 
 	-- Check for availability to start/stop ticker
 	if not NS.db.locked or NS.IsAssistedCombatAvailable() then
-		StartTicker()
+		Ticker.Start()
 	else
-		StopTicker()
+		Ticker.Stop()
 	end
 	if NS.UpdateCooldownEventRegistration then
 		NS.UpdateCooldownEventRegistration()
@@ -3948,18 +3902,6 @@ function NS.UpdateCooldownEventRegistration()
 	end
 end
 
-local cooldownRefreshPending = false
-local function ScheduleCooldownRefresh()
-	if cooldownRefreshPending then
-		return
-	end
-	cooldownRefreshPending = true
-	NS.C_Timer_After(0, function()
-		cooldownRefreshPending = false
-		NS.UpdateCooldownsOnly()
-	end)
-end
-
 function NS.UpdateNow()
 	-- If the frame is hidden (e.g. by UpdateVisibility due to OOC/Vehicle/Disabled),
 	-- we don't need to process anything.
@@ -4002,10 +3944,7 @@ function NS.UpdateNow()
 end
 
 local function OnAssistedCombatUpdate()
-	if NS.UpdateNow then
-		pendingUpdate = true
-		updateDriver:Show()
-	end
+	Ticker.RequestUpdate()
 end
 
 local function RegisterAssistedCombatEvents()
@@ -4214,16 +4153,14 @@ end
 local function OnGlowShow(spellID)
 	MarkSpellGlow(spellID, true)
 	if NS.db and NS.db.glowEnabled then
-		pendingUpdate = true
-		updateDriver:Show()
+		Ticker.RequestUpdate()
 	end
 end
 
 local function OnGlowHide(spellID)
 	MarkSpellGlow(spellID, false)
 	if NS.db and NS.db.glowEnabled then
-		pendingUpdate = true
-		updateDriver:Show()
+		Ticker.RequestUpdate()
 	end
 end
 
@@ -4252,8 +4189,8 @@ local eventHandlers = {
 	ACTIVE_PLAYER_SPECIALIZATION_CHANGED = DelayedUpdateKeybindings,
 
 	-- Cooldown swipes: coalesced refresh so the ticker does not need to poll CDs.
-	SPELL_UPDATE_COOLDOWN = ScheduleCooldownRefresh,
-	ACTIONBAR_UPDATE_COOLDOWN = ScheduleCooldownRefresh,
+	SPELL_UPDATE_COOLDOWN = Ticker.ScheduleCooldownRefresh,
+	ACTIONBAR_UPDATE_COOLDOWN = Ticker.ScheduleCooldownRefresh,
 
 	-- Visibility drivers (combat / vehicle / world entry / target / mount).
 	PLAYER_REGEN_ENABLED = NS.UpdateVisibility,
@@ -4336,9 +4273,5 @@ local eventHandlers = {
 	ASSISTED_COMBAT_ACTION_SPELL_CAST = OnAssistedCombatUpdate,
 }
 
-addonFrame:SetScript("OnEvent", function(self, event, ...)
-	local handler = eventHandlers[event]
-	if handler then
-		handler(...)
-	end
-end)
+-- Dispatch lives in Core/Events.lua; this file only contributes its handlers.
+NS.Events.Register(eventHandlers)

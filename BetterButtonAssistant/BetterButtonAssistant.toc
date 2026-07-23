@@ -37,6 +37,8 @@ Core\Namespace.lua
 Core\Constants.lua
 Core\Compat.lua
 Core\DB.lua
+Core\Events.lua
+Core\Ticker.lua
 
 # Data — pure lookups/caches with no frames: keybind database, spell/item info
 # and per-spec lists, range estimation.
