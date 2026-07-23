@@ -4,7 +4,32 @@ All notable changes to **BetterButtonAssistant** are documented here.
 
 This project follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [2.0.0] — Unreleased (rework branch)
+
+### Changed — the queue-first rework
+- **Queue-first display.** The addon now renders a queue of upcoming Assisted
+  Combat spells, JustAC-style: icon 1 is the classic main button (Masque,
+  proc glow, keybind, cooldown + cast progress, range/pooling tint, key-press
+  flash — all unchanged), icons 2+ preview the rotation. Spells with an
+  active proc float to the front of the trail; the current pick never appears
+  twice. `Queue Length = 1` restores the classic single-button look.
+- **New queue settings** — Queue Length (total icons), Queue Icon Size,
+  Queue Growth (Right/Left/Up/Down chain out of the main button), plus
+  per-decoration toggles for the trail: keybinds, secret-safe cooldown
+  swipes (confirmed on-CD icons dim), proc glow, and dim-unusable.
+  Old Queue Preview settings migrate automatically (schema v3): enabled +
+  count → length, size → icon size, position → growth. Alignment/direction
+  are retired — the trail is always a straight chain.
+- **Modular architecture.** The 4,300-line monolith is gone. The addon is
+  now dependency-ordered modules (`Core/`, `Data/`, `Engines/`, `UI/`,
+  `Modules/`): one event dispatcher (multiple handlers per event), one
+  ticker with coalesced updates, a companion layout *registry* (features
+  plug in — none knows about the others), and each companion (interrupt +
+  soothe, nameplates, range readout, trinkets, defensives, gap closers) in
+  its own self-contained file. No behavior changes outside the queue.
+- **Anti-blink retention** — if Blizzard's API returns nothing for an
+  instant mid-combat, the last good queue is held for up to 0.5s instead of
+  flashing the bar empty.
 
 ### Changed
 - Pruned speculative secret-return guards on `C_Spell.IsSpellInRange`,
