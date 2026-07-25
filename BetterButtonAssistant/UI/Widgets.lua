@@ -5,7 +5,7 @@ local _, NS = ...
 --
 -- Everything that makes an icon look like a real Blizzard action button:
 -- Masque routing, the icon-frame skin (slot backing + metal border on an
--- overlay), the rounded icon mask, the LibCustomGlow proc glow stack with
+-- overlay), the rounded icon mask, the native flipbook proc glow with
 -- off-debounce, the key-press flash, companion icon construction with
 -- tooltips, and the main suggestion button. Shared by the main button and
 -- every companion so all icons in the addon are framed identically.
@@ -188,18 +188,33 @@ function NS.BuildIconFrameSkin(b)
 end
 
 -- ---------------------------------------------------------------------
--- Proc glow (LibCustomGlow)
+-- Proc glow (native flipbook)
 -- ---------------------------------------------------------------------
 
--- Proc glow via embedded LibCustomGlow (ProcGlow_Start/Stop). The hand-rolled flipbook
--- path was unreliable on addon frames; LCG handles sizing, OnShow, and anim wiring.
-local LCG_GLOW_KEY = "BBA"
+-- The glow uses Blizzard's own action-button flipbook textures, animated with
+-- a FlipBook animation, so it looks exactly like a real proc without any glow
+-- library. Two looks are offered through the glowStyle setting.
+--   proc = the standard action-button proc loop
+--   ants = the blue rotation-helper marching ants
+-- Both sheets are a 6x5 grid of 30 frames.
+local GLOW_ATLAS = {
+	proc = "UI-HUD-ActionBar-Proc-Loop-Flipbook",
+	ants = "rotationhelper_ants_flipbook",
+}
+-- The proc sheet is gold, the ants sheet is blue. To tint either one another
+-- color we desaturate to grey first, then multiply the vertex color. white and
+-- gold are left untinted so the proc sheet keeps its native gold and the ants
+-- sheet keeps its native blue.
+local GLOW_NO_TINT = { white = true, gold = true }
 
 local function GetProcGlowFrame(b)
-	return b and b["_ProcGlow" .. LCG_GLOW_KEY]
+	return b and b._glowFrame
 end
 NS.GetProcGlowFrame = GetProcGlowFrame
 
+-- Resolves the glow color for an icon from its role flags and the settings.
+-- Returns r, g, b when the sheet should be desaturated and tinted, or nil to
+-- leave the atlas at its native color.
 local function ResolveGlowColor(b)
 	local preset
 	if b.isSootheGlow then
@@ -211,60 +226,47 @@ local function ResolveGlowColor(b)
 	else
 		preset = NS.db.glowColor or "gold"
 	end
-	-- nil keeps Blizzard's stock proc art (undesaturated).
-	if preset == "white" or preset == "gold" then
-		return nil
-	end
 	if type(preset) == "table" then
-		return { preset[1], preset[2], preset[3], 1 }
+		return preset[1], preset[2], preset[3]
+	end
+	if GLOW_NO_TINT[preset] then
+		return nil
 	end
 	local g = NS.GlowColorPresets and NS.GlowColorPresets[preset]
 	if g then
-		return { g[1], g[2], g[3], 1 }
+		return g[1], g[2], g[3]
 	end
 	return nil
 end
 
-local function ApplyOneButtonProcAtlases(b)
-	local f = GetProcGlowFrame(b)
-	if f and f.ProcStart and f.ProcLoop then
-		f.ProcStart:SetAtlas("OneButton_ProcStart_Flipbook")
-		f.ProcLoop:SetAtlas("OneButton_ProcLoop_Flipbook")
-	end
-end
+local function BuildGlowFrame(b)
+	local f = NS.CreateFrame("Frame", nil, b)
+	f:SetAllPoints(b)
+	f:SetFrameLevel(b:GetFrameLevel() + 6)
+	f:Hide()
 
--- Re-run LCG's OnShow anim path after a live atlas swap (onebutton style).
-local function RestartProcGlowAnim(b)
-	local f = GetProcGlowFrame(b)
-	if not f or not f:IsShown() then
-		return
-	end
-	if f.ProcStartAnim then
-		f.ProcStartAnim:Stop()
-	end
-	if f.ProcLoopAnim then
-		f.ProcLoopAnim:Stop()
-	end
-	if f.startAnim then
-		local width, height = f:GetSize()
-		f.ProcStart:SetSize((width / 42 * 150) / 1.4, (height / 42 * 150) / 1.4)
-		f.ProcStart:Show()
-		f.ProcLoop:Hide()
-		f.ProcStartAnim:Play()
-	else
-		f.ProcStart:Hide()
-		f.ProcLoop:Show()
-		f.ProcLoopAnim:Play()
-	end
-end
+	local tex = f:CreateTexture(nil, "OVERLAY")
+	tex:SetPoint("CENTER", f, "CENTER", 0, 0)
+	f.tex = tex
 
-local function ProcGlowStop(b)
-	local lcg = NS.LibCustomGlow
-	b._glowStartGen = (b._glowStartGen or 0) + 1
-	if lcg and lcg.ProcGlow_Stop then
-		lcg.ProcGlow_Stop(b, LCG_GLOW_KEY)
-	end
-	b._glowActive = false
+	local ag = tex:CreateAnimationGroup()
+	ag:SetLooping("REPEAT")
+	local flip = ag:CreateAnimation("FlipBook")
+	flip:SetDuration(1)
+	flip:SetFlipBookRows(6)
+	flip:SetFlipBookColumns(5)
+	flip:SetFlipBookFrames(30)
+	flip:SetFlipBookFrameWidth(0)
+	flip:SetFlipBookFrameHeight(0)
+	f.anim = ag
+
+	f:SetScript("OnHide", function()
+		if ag:IsPlaying() then
+			ag:Stop()
+		end
+	end)
+	b._glowFrame = f
+	return f
 end
 
 local function DefaultGlowHostSize(b)
@@ -277,60 +279,53 @@ local function DefaultGlowHostSize(b)
 	return (NS.db and NS.db.buttonSize) or 80
 end
 
--- LCG ProcGlow sizes from the host frame on Show(). After /reload the first Start can
--- run before layout resolves, so flipbook cells sample a zero/wrong rect (giant square).
-local function EnsureGlowHostSized(b)
-	local w, h = b:GetSize()
-	if not w or w <= 0 or not h or h <= 0 then
-		w = DefaultGlowHostSize(b)
-		b:SetSize(w, w)
+-- Points the flipbook texture at the right sheet, sizes it to the icon, and
+-- applies the tint. Reconfigured every time the glow starts so a settings or
+-- size change takes effect on the next glow.
+local function ConfigureGlow(b, f)
+	local size = b:GetWidth()
+	if not size or size <= 0 then
+		size = DefaultGlowHostSize(b)
+		b:SetSize(size, size)
 	end
-	return w
+
+	local style = (NS.db and NS.db.glowStyle) or "proc"
+	local atlas = GLOW_ATLAS[style] or GLOW_ATLAS.proc
+	f.tex:SetAtlas(atlas)
+	-- The flipbook art extends past the icon, roughly 1.4x for the proc sheet
+	-- and a bit more for the ants sheet, so the glow rings the outside edge.
+	local mul = (style == "ants") and (66 / 45) or 1.4
+	local dim = size * mul
+	f.tex:SetSize(dim, dim)
+
+	local r, g, bl = ResolveGlowColor(b)
+	if r then
+		f.tex:SetDesaturated(true)
+		f.tex:SetVertexColor(r, g, bl, 1)
+	else
+		f.tex:SetDesaturated(false)
+		f.tex:SetVertexColor(1, 1, 1, 1)
+	end
 end
 
-local function ProcGlowStartImpl(b)
-	local lcg = NS.LibCustomGlow
-	if not lcg or not lcg.ProcGlow_Start or not b._glowActive then
-		return false
+local function ProcGlowStop(b)
+	local f = b._glowFrame
+	if f then
+		if f.anim:IsPlaying() then
+			f.anim:Stop()
+		end
+		f:Hide()
 	end
-	EnsureGlowHostSized(b)
-	lcg.ProcGlow_Stop(b, LCG_GLOW_KEY)
-	lcg.ProcGlow_Start(b, {
-		key = LCG_GLOW_KEY,
-		color = ResolveGlowColor(b),
-		startAnim = true,
-		frameLevel = 6,
-	})
-	if NS.db and NS.db.glowStyle == "onebutton" then
-		ApplyOneButtonProcAtlases(b)
-		RestartProcGlowAnim(b)
-	end
-	return true
+	b._glowActive = false
 end
 
 local function ProcGlowStart(b)
-	local lcg = NS.LibCustomGlow
-	if not lcg or not lcg.ProcGlow_Start then
-		return false
-	end
+	local f = b._glowFrame or BuildGlowFrame(b)
 	b._glowActive = true
-	b._glowStartGen = (b._glowStartGen or 0) + 1
-	local gen = b._glowStartGen
-
-	local function Begin()
-		if not b._glowActive or b._glowStartGen ~= gen then
-			return
-		end
-		ProcGlowStartImpl(b)
-	end
-
-	-- Always defer one frame so anchor/size are committed before LCG's OnShow anim.
-	if NS.RunNextFrame then
-		NS.RunNextFrame(Begin)
-	elseif NS.C_Timer_After then
-		NS.C_Timer_After(0, Begin)
-	else
-		ProcGlowStartImpl(b)
+	ConfigureGlow(b, f)
+	f:Show()
+	if not f.anim:IsPlaying() then
+		f.anim:Play()
 	end
 	return true
 end
@@ -338,22 +333,18 @@ end
 function NS.AttachProcGlow(b)
 	b:HookScript("OnHide", function(self)
 		ProcGlowStop(self)
-		self._glowActive = false
 	end)
 end
 
+-- Re-applies the glow with current settings (style, color, size). No-op when
+-- the icon is not currently glowing.
 function NS.ApplyGlowStyle(b)
 	if b and b._glowActive then
 		ProcGlowStart(b)
 	end
 end
 
--- Tints the proc glow from settings. LibCustomGlow desaturates when color is set.
-function NS.ApplyGlowColor(b)
-	if b and b._glowActive then
-		ProcGlowStart(b)
-	end
-end
+NS.ApplyGlowColor = NS.ApplyGlowStyle
 
 function NS.SetGlowShown(b, shown)
 	if not b then
@@ -364,26 +355,20 @@ function NS.SetGlowShown(b, shown)
 		return
 	end
 	if shown then
-		if not ProcGlowStart(b) then
-			b._glowActive = false
-		end
+		ProcGlowStart(b)
 	else
 		ProcGlowStop(b)
 	end
 end
 
--- Glow hysteresis for the MAIN suggestion button. The assisted-combat pick can flip
--- to an off-proc spell (a builder) for a single tick while a maintained proc (Hot
--- Streak, Lava Surge, ...) is still lit on the spell it hands back to. Stopping the
--- glow on that one-tick gap and restarting it the next tick replays LibCustomGlow's
--- bright intro burst — the "flash between spells" Blizzard's own one-button never
--- shows (its proc overlay stays attached continuously). So turning the glow ON is
--- immediate (procs must feel instant), but turning it OFF holds for GLOW_OFF_SETTLE
--- first: if the decision flips back to ON within that window the glow never actually
--- stopped, so there's no blink. A genuinely sustained off-proc suggestion still clears
--- the glow once the window passes. Mirrors JustAC's ApplyDefensiveGlow settle-time.
--- The window spans ~2 combat ticks (updateRate ~0.12s) so it reliably bridges the
--- one-tick handoff gap; it's imperceptible next to human reaction time.
+-- Glow hysteresis for the main suggestion button. The pick can flip to an
+-- off-proc spell for a single tick while a maintained proc is still lit on the
+-- spell it hands back to. Turning the glow off on that one-tick gap and back on
+-- the next tick would replay the bright intro, so ON is immediate but OFF holds
+-- for GLOW_OFF_SETTLE first. If the decision flips back to ON inside that window
+-- the glow never stopped, so there is no blink. A genuinely sustained off-proc
+-- suggestion still clears once the window passes. The window spans about two
+-- combat ticks, short enough to be invisible.
 local GLOW_OFF_SETTLE = 0.25
 function NS.SetGlowShownStable(b, want, now)
 	if not b then
@@ -391,30 +376,23 @@ function NS.SetGlowShownStable(b, want, now)
 	end
 	want = not not want
 	if want then
-		-- ON is immediate; cancel any pending OFF. SetGlowShown early-outs when the
-		-- glow is already active, so a flip back mid-hold does NOT restart the anim.
 		b._glowOffPendingAt = nil
 		NS.SetGlowShown(b, true)
 		return
 	end
-	-- want == false:
 	if not b._glowActive then
-		-- Already off — nothing to hold or debounce.
 		b._glowOffPendingAt = nil
 		return
 	end
 	now = now or GetTime()
 	if not b._glowOffPendingAt then
-		-- First tick that wants OFF: start the hold, keep glowing for now.
 		b._glowOffPendingAt = now
 		return
 	end
 	if now - b._glowOffPendingAt >= GLOW_OFF_SETTLE then
-		-- Held stable long enough: commit the OFF.
 		b._glowOffPendingAt = nil
 		NS.SetGlowShown(b, false)
 	end
-	-- else: still inside the settle window — leave the glow running.
 end
 
 -- True if the given spell (or its base form) currently has an active proc glow.
@@ -835,7 +813,7 @@ function NS.CreateSuggestionButton(parent)
 		b.flashAnim = ag
 	end
 
-	-- Proc/activation glow via LibCustomGlow (shared by suggestion + companions).
+	-- Native flipbook proc glow (shared by suggestion + companions).
 	NS.AttachProcGlow(b)
 
 	b.spellID = nil

@@ -20,12 +20,12 @@
 ## Category-zhCN: Kkthnx's AddOns
 ## Category-zhTW: Kkthnx's AddOns
 
-# Embedded libraries (load first). LibRangeCheck-3.0 powers the Target Range readout;
-# LibCustomGlow-1.0 powers proc/ready glows. LibStub dedupes by version, so embedded
-# copies are harmless when another addon already provides a newer one.
+# Embedded libraries (load first). LibRangeCheck-3.0 powers the Target Range
+# readout, CallbackHandler drives the internal event broadcasts, LibEditMode adds
+# the movable frame. LibStub dedupes by version, so embedded copies are harmless
+# when another addon already provides a newer one.
 Libs\LibStub\LibStub.lua
 Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
-Libs\LibCustomGlow-1.0\LibCustomGlow-1.0.lua
 Libs\LibRangeCheck-3.0\LibRangeCheck-3.0.lua
 Libs\LibEditMode\embed.xml
 

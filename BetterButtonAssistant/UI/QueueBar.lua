@@ -360,8 +360,7 @@ local function UpdateButton(b, spellID)
 	local visibleEnough = (NS.frame:GetAlpha() or 1) > 0.5
 	if NS.db.glowEnabled and visibleEnough then
 		-- Debounced so a one-tick handoff to an off-proc spell doesn't blink the glow
-		-- off-and-back (which would replay LibCustomGlow's bright intro). See
-		-- SetGlowShownStable.
+		-- off-and-back (which would replay the bright intro). See SetGlowShownStable.
 		SetGlowShownStable(b, IsSpellGlowing(spellID), GetTime())
 	else
 		-- Setting turned off or button faded out: an intentional, immediate change —

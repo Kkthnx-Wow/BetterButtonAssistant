@@ -177,7 +177,6 @@ NS.IsSpellKnown = IsSpellKnown
 -- Tooltip on hover, and optional Masque skinning.
 NS.GameTooltip = GameTooltip
 NS.LibStub = LibStub
-NS.LibCustomGlow = NS.LibStub and NS.LibStub("LibCustomGlow-1.0", true)
 
 -- Per-spell keybind memoization. Wiped wholesale in NS.ReadKeybindings whenever
 -- bindings / bars / forms / specs change, so cached strings can never go stale.
@@ -341,10 +340,10 @@ NS.defaults = {
 	-- when the recommended spell is procced/important.
 	glowEnabled = true,
 	glowColor = "gold",
-	-- Proc-glow art: "actionbar" is Blizzard's standard action-button proc flipbook;
-	-- "onebutton" is the dedicated assisted-combat ("One Button") glow Blizzard shows
-	-- on the assisted rotation action (same 6x5/30-frame grid, just a different sheet).
-	glowStyle = "actionbar",
+	-- Proc-glow look. "proc" is the standard action-button proc flipbook (gold).
+	-- "ants" is the blue rotation-helper marching ants. Both are native Blizzard
+	-- flipbook sheets, no glow library.
+	glowStyle = "proc",
 
 	-- Show a spell tooltip on hover. Note: while the frame is locked, enabling this
 	-- keeps the mouse active (so it can capture hover), otherwise a locked frame is
