@@ -6,10 +6,10 @@ local _, NS = ...
 -- Icon 1 IS the classic main suggestion button (full feature set: Masque,
 -- proc glow with hysteresis, keybind text, cooldown swipe + numbers, cast/
 -- empower progress, range/pooling tint, key-press flash). Icons 2+ are the
--- rotation lookahead from Engines/Queue.lua, grown out of the main button
--- in a straight line per queueGrowth (RIGHT/LEFT/UP/DOWN). queueLength is
--- the TOTAL icon count including the main button, 1 = the classic
--- single-button look.
+-- rotation lookahead from Engines/Queue.lua, placed on the side set by
+-- queueGrowth. Below and Above lay a horizontal row, Left and Right a
+-- vertical column. queueLength is the TOTAL icon count including the main
+-- button, 1 = the classic single-button look.
 --
 -- Trail icon decorations are individually toggleable and always routed
 -- through the secret-safe render paths (RenderCooldownReadiness swipes,
@@ -468,8 +468,7 @@ local function ReanchorQueue()
 	local size = NS.db.queueIconSize or 34
 	local spacing = NS.db.queueSpacing or 4
 	local btnSize = NS.db.buttonSize or 40
-	local growth = NS.db.queueGrowth or "RIGHT"
-	local side = GROWTH_SIDE[growth] or "right"
+	local side = GROWTH_SIDE[NS.db.queueGrowth or "DOWN"] or "below"
 
 	local visible = {}
 	for i = 1, #queueFrames do
@@ -482,24 +481,38 @@ local function ReanchorQueue()
 		return
 	end
 
-	local extent = count * size + (count - 1) * spacing
-	local off = AllocateSide(side, extent)
-	-- Center the trail on the button's cross axis.
-	local centerY = -(btnSize / 2 - size / 2) -- vertical centering for horizontal growth
-	local centerX = math_floor((btnSize - size) / 2 + 0.5) -- horizontal centering for vertical growth
+	-- Below/above lay a horizontal row, left/right a vertical column. The trail is
+	-- one icon thick on the side it sits, so that is all it reserves there.
+	local horizontal = side == "below" or side == "above"
+	local off = AllocateSide(side, size)
 
-	for i = 1, count do
-		local f = visible[i]
-		local step = (i - 1) * (size + spacing)
-		f:ClearAllPoints()
-		if side == "right" then
-			f:SetPoint("TOPLEFT", frame, "TOPRIGHT", off + step, centerY)
-		elseif side == "left" then
-			f:SetPoint("TOPRIGHT", frame, "TOPLEFT", -(off + step), centerY)
-		elseif side == "above" then
-			f:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", centerX, off + step)
-		else -- below
-			f:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", centerX, -(off + step))
+	if horizontal then
+		-- Row centered under or over the button.
+		local totalW = count * size + (count - 1) * spacing
+		local startX = math_floor((btnSize - totalW) / 2 + 0.5)
+		for i = 1, count do
+			local f = visible[i]
+			local x = startX + (i - 1) * (size + spacing)
+			f:ClearAllPoints()
+			if side == "below" then
+				f:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", x, -off)
+			else
+				f:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", x, off)
+			end
+		end
+	else
+		-- Column centered beside the button.
+		local totalH = count * size + (count - 1) * spacing
+		local startY = totalH / 2 - btnSize / 2
+		for i = 1, count do
+			local f = visible[i]
+			local y = startY - (i - 1) * (size + spacing)
+			f:ClearAllPoints()
+			if side == "right" then
+				f:SetPoint("TOPLEFT", frame, "TOPRIGHT", off, y)
+			else
+				f:SetPoint("TOPRIGHT", frame, "TOPLEFT", -off, y)
+			end
 		end
 	end
 end

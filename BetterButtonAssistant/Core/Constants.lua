@@ -360,7 +360,7 @@ NS.defaults = {
 	queueLength = 4,
 	queueIconSize = 34,
 	queueSpacing = 4,
-	queueGrowth = "RIGHT", -- RIGHT | LEFT | UP | DOWN
+	queueGrowth = "DOWN", -- DOWN | UP = horizontal row, LEFT | RIGHT = vertical column
 	queueCombatOnly = false,
 	-- Trail icon decorations (icons 2+). All secret-safe render paths.
 	queueShowKeybinds2Plus = true,
