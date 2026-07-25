@@ -44,6 +44,7 @@ Core\Ticker.lua
 # and per-spec lists, range estimation.
 Data\Keybinds.lua
 Data\SpellInfo.lua
+Data\Defensives.lua
 Data\Range.lua
 
 # Engines — Assisted Combat queue collection + cooldown rendering.

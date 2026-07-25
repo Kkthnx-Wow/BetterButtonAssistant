@@ -120,7 +120,7 @@ function O.BuildCompanions(ui)
 	end)
 
 	AddSectionHeader(companionLayout, "Personal Defensives", "Per-spec defensive cooldowns (configured in Advanced) shown as companion icons. Glow when ready, usable, and your health is at or below the optional threshold.")
-	AddCheckbox(companionSubcat, "defensivesEnabled", "Defensives Tracker", false, "Show your configured defensive spells for this spec. Add spell IDs in Advanced → Personal Defensives.", function()
+	AddCheckbox(companionSubcat, "defensivesEnabled", "Defensives Tracker", false, "Show your defensive cooldowns as companion icons. Uses a built-in list per spec out of the box, override it per spec in Advanced.", function()
 		if NS.UpdateDefensiveRegistration then
 			NS.UpdateDefensiveRegistration()
 		end

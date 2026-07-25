@@ -174,11 +174,13 @@ function NS.GetSpecDefensiveList()
 		return cached
 	end
 
-	local list = {}
+	-- A per-spec override list wins when the player has set one. Otherwise fall
+	-- back to the built-in defaults for this spec so the tracker works with no setup.
 	local cfg = NS.GetSpecConfig(specKey)
 	local raw = cfg and cfg.defensiveSpellList
-	if NS.ParseSpellIDList then
-		list = NS.ParseSpellIDList(raw)
+	local list = NS.ParseSpellIDList and NS.ParseSpellIDList(raw) or {}
+	if #list == 0 and NS.ResolveDefaultDefensives then
+		list = NS.ResolveDefaultDefensives()
 	end
 
 	cache[specKey] = list

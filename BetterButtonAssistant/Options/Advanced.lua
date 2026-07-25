@@ -185,7 +185,7 @@ local function RegisterAdvancedCanvas(category)
 	canvas.defensiveEditor = CreateSpellListEditor(
 		content, 560,
 		"defensiveSpellList", InvalidateDefensiveList,
-		"Empty: drag or enter defensive spell IDs for this spec.",
+		"Leave empty to use the built-in defaults for this spec. Drag or enter spell IDs to override them.",
 		nil, NS.ValidateDefensiveSpellID
 	)
 	canvas.defensiveEditor.canvas = canvas
