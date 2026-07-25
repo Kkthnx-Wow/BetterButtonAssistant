@@ -100,6 +100,7 @@ function O.BuildGeneral(ui)
 		cbLayout()
 		cbNow()
 	end)
+	AddSlider(keybindSubcat, "cooldownTextScale", "Cooldown Text Scale", 1.0, 0.5, 2.0, 0.05, "Size of the cooldown countdown numbers. The base size scales with the icon, this multiplies on top so you can tune it to taste.", cbLayout, fmtPct100)
 	AddCheckbox(keybindSubcat, "showCastProgress", "Show Cast Progress", false, "While casting or channeling, fill the swipe with your live cast progress. Evoker empowers clear the swipe once they reach the release stage below.", cbNow)
 	AddSlider(keybindSubcat, "empowerMinStage", "Empower Release Stage", 1, 1, 4, 1, "Empowered spells read as 'ready to release' (swipe clears) once the channel reaches this stage.", cbNow, fmtNum)
 

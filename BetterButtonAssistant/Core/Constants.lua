@@ -291,7 +291,10 @@ NS.defaults = {
 	-- Gap (in pixels) between the main button's right edge and the interrupt icon.
 	interruptSpacing = 4,
 
-	-- Cooldown countdown numbers on companion cooldown swipes (interrupt/trinkets).
+	-- Countdown number size. The base scales with the icon, this multiplies on top.
+	cooldownTextScale = 1.0,
+
+	-- Cooldown countdown numbers on companion cooldown swipes (interrupt icons).
 	-- Off by default to keep the compact icons clean.
 	companionCooldownNumbers = false,
 

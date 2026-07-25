@@ -108,48 +108,15 @@ end
 -- Countdown text (fonts + scaling)
 -- ---------------------------------------------------------------------
 
--- Blizzard ~45px action buttons use ~15pt companion digits, the main suggestion
--- button gets a larger ratio so countdown text stays readable on big icons.
-local COOLDOWN_REF_ICON = 45
-local COOLDOWN_COMP_FONT = 15
-local COOLDOWN_MAIN_FONT = 20
-local COOLDOWN_FONT_MAX = 48
-local cooldownFontBySize = {}
+-- Countdown digits scale with the icon: fontSize = iconSize * factor * user
+-- scale. The user scale is the Cooldown Text Scale slider, so people can size
+-- the numbers to taste without the addon guessing per icon.
+local COOLDOWN_TEXT_FACTOR = 0.28
 
-local function CooldownFontSizeForIcon(iconSize, isMain)
+local function CooldownFontSizeForIcon(iconSize)
 	iconSize = iconSize or 40
-	local ref = isMain and COOLDOWN_MAIN_FONT or COOLDOWN_COMP_FONT
-	return math.max(8, math.min(COOLDOWN_FONT_MAX, math_floor(ref * iconSize / COOLDOWN_REF_ICON + 0.5)))
-end
-
--- Scale the countdown text with SetTextScale on top of a base font object.
-local function CooldownTextScaleForIcon(iconSize, isMain)
-	iconSize = iconSize or 40
-	local scale = iconSize / COOLDOWN_REF_ICON
-	if isMain then
-		scale = scale * (COOLDOWN_MAIN_FONT / COOLDOWN_COMP_FONT)
-	end
-	return math.max(0.55, math.min(3.5, scale))
-end
-
-local function GetCooldownFontName(fontSize)
-	if not cooldownFontBySize[fontSize] then
-		local globalName = "BetterAssistantCDFont" .. fontSize
-		local fo = CreateFont(globalName)
-		local path, _, flags = NumberFontNormal:GetFont()
-		if not path then
-			path, _, flags = GameFontHighlightSmallOutline:GetFont()
-		end
-		if not path then
-			path = "Fonts\\FRIZQT__.TTF"
-			flags = "OUTLINE"
-		end
-		fo:SetFont(path, fontSize, flags or "OUTLINE")
-		fo:SetShadowOffset(1, -1)
-		fo:SetShadowColor(0, 0, 0, 0.8)
-		cooldownFontBySize[fontSize] = globalName
-	end
-	return cooldownFontBySize[fontSize]
+	local scale = (NS.db and NS.db.cooldownTextScale) or 1.0
+	return math.max(6, math_floor(iconSize * COOLDOWN_TEXT_FACTOR * scale + 0.5))
 end
 
 -- Midnight cooldown digits may live on GetRegions(), not GetCountdownFontString().
@@ -205,11 +172,8 @@ function NS.ApplyCooldownTextAppearance(cooldown, iconSize, opts)
 	end
 	opts = opts or {}
 	iconSize = iconSize or 40
-	local isMain = opts.isMain
-	local textScale = CooldownTextScaleForIcon(iconSize, isMain)
-	local fontSize = CooldownFontSizeForIcon(iconSize, isMain)
-	local cacheKey = fontSize .. ":" .. textScale
-	if not opts.force and cooldown._bbaCooldownTextKey == cacheKey then
+	local fontSize = CooldownFontSizeForIcon(iconSize)
+	if not opts.force and cooldown._bbaCooldownTextKey == fontSize then
 		return
 	end
 
@@ -220,28 +184,15 @@ function NS.ApplyCooldownTextAppearance(cooldown, iconSize, opts)
 			return
 		end
 
-		cooldown._bbaCooldownTextKey = cacheKey
-		local fontName = GetCooldownFontName(fontSize)
-		if cooldown.SetCountdownFont then
-			cooldown:SetCountdownFont(fontName)
+		cooldown._bbaCooldownTextKey = fontSize
+		-- Keep the FontString's own font and flags, only resize it.
+		local path, _, flags = fs:GetFont()
+		if not path then
+			path, _, flags = NumberFontNormal:GetFont()
 		end
-		if fs.SetFontObject then
-			fs:SetFontObject(fontName)
-		else
-			local path, _, flags = NumberFontNormal:GetFont()
-			if not path then
-				path, _, flags = GameFontHighlightSmallOutline:GetFont()
-			end
-			fs:SetFont(path or "Fonts\\FRIZQT__.TTF", fontSize, flags or "OUTLINE")
-		end
+		fs:SetFont(path or "Fonts\\FRIZQT__.TTF", fontSize, flags or "OUTLINE")
 		if fs.SetTextScale then
-			fs:SetTextScale(textScale)
-		end
-		if fs.SetScale then
-			fs:SetScale(1)
-		end
-		if fs.SetSmoothScaling then
-			fs:SetSmoothScaling(false)
+			fs:SetTextScale(1)
 		end
 	end
 
