@@ -222,7 +222,7 @@ local function ResolveGlowColor(b)
 	elseif b.isGapCloser then
 		preset = NS.db.gapCloserGlowColor or "blue"
 	else
-		preset = NS.db.glowColor or "gold"
+		preset = "gold"
 	end
 	if type(preset) == "table" then
 		return preset[1], preset[2], preset[3]
@@ -327,6 +327,23 @@ local function ProcGlowStop(b)
 	b._glowActive = false
 end
 
+-- Plays the flipbook in combat, freezes it on the current frame out of combat.
+-- The glow still shows while frozen, it just does not crawl, which keeps it calm
+-- when nothing is happening.
+local function SyncGlowAnim(f)
+	if not f then
+		return
+	end
+	local anim = f.anim
+	if NS.UnitAffectingCombat("player") then
+		if not anim:IsPlaying() then
+			anim:Play()
+		end
+	elseif anim:IsPlaying() then
+		anim:Pause()
+	end
+end
+
 local function ProcGlowStart(b)
 	local f = b._glowFrame or BuildGlowFrame(b)
 	b._glowActive = true
@@ -335,6 +352,7 @@ local function ProcGlowStart(b)
 	if not f.anim:IsPlaying() then
 		f.anim:Play()
 	end
+	SyncGlowAnim(f)
 	return true
 end
 
@@ -389,7 +407,7 @@ function NS.UpdateMainGlow(b, spellID, visibleEnough)
 	end
 
 	local now = GetTime()
-	if NS.db.glowEnabled and NS.IsSpellGlowing(spellID) then
+	if NS.IsSpellGlowing(spellID) then
 		b._procHoldUntil = now + PROC_HOLD
 	end
 	local wantProc = b._procHoldUntil and now < b._procHoldUntil
@@ -400,6 +418,12 @@ function NS.UpdateMainGlow(b, spellID, visibleEnough)
 		NS.SetGlowShown(b, true, "assisted")
 	else
 		NS.SetGlowShown(b, false)
+	end
+
+	-- Keep the crawl frozen out of combat even when SetGlowShown early-outs
+	-- (already glowing in the same mode) across a combat transition.
+	if b._glowActive then
+		SyncGlowAnim(b._glowFrame)
 	end
 end
 

@@ -98,9 +98,6 @@ NS.C_Spell_GetSpellInfo = C_Spell and C_Spell.GetSpellInfo
 NS.GetSpecialization = GetSpecialization
 NS.GetSpecializationInfo = GetSpecializationInfo
 
--- Pixel-perfect (trueScale) rendering math.
-NS.GetPhysicalScreenSize = GetPhysicalScreenSize
-
 -- Interrupt indicator + nameplate counter. Spellbook membership and override
 -- resolution are static/player-owned, nameplate tokens + attackability are public.
 NS.C_SpellBook_IsSpellInSpellBook = C_SpellBook and C_SpellBook.IsSpellInSpellBook
@@ -265,7 +262,6 @@ NS.defaults = {
 	scale = 1.0,
 	-- Pixel-perfect rendering: size the button in true screen pixels so the icon
 	-- never sits on a half-pixel and blurs. Overrides the UI-scaled size.
-	trueScale = false,
 	-- Frame strata (draw order vs. the rest of the UI).
 	strata = "MEDIUM",
 
@@ -338,8 +334,6 @@ NS.defaults = {
 
 	-- Proc glow: mirror Blizzard's spell-activation (proc) glow onto the suggestion
 	-- when the recommended spell is procced/important.
-	glowEnabled = true,
-	glowColor = "gold",
 	-- Always highlight the current pick with the blue rotation-helper marching
 	-- ants, the "cast this next" cue. A real proc overrides it with the gold
 	-- proc glow while the proc is up.

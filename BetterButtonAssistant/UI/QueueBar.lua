@@ -111,21 +111,7 @@ function NS.UpdateLayout()
 		frame:SetFrameStrata(NS.db.strata)
 	end
 
-	-- Scale. trueScale snaps the button to whole physical pixels (768 / physical
-	-- screen height / UIParent scale) so the icon art never lands on a half-pixel
-	-- and blurs, the user scale then multiplies on top of that pixel-perfect base.
-	local userScale = NS.db.scale or 1.0
-	if NS.db.trueScale and NS.GetPhysicalScreenSize then
-		local _, physH = NS.GetPhysicalScreenSize()
-		local uiScale = NS.UIParent:GetScale()
-		if physH and physH > 0 and uiScale and uiScale > 0 then
-			frame:SetScale(userScale * (768 / physH / uiScale))
-		else
-			frame:SetScale(userScale)
-		end
-	else
-		frame:SetScale(userScale)
-	end
+	frame:SetScale(NS.db.scale or 1.0)
 
 	NS.ApplyGlowColor(b)
 	NS.ApplyCooldownStyle(b)

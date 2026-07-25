@@ -290,16 +290,12 @@ end
 
 local function OnGlowShow(spellID)
 	MarkSpellGlow(spellID, true)
-	if NS.db and NS.db.glowEnabled then
-		Ticker.RequestUpdate()
-	end
+	Ticker.RequestUpdate()
 end
 
 local function OnGlowHide(spellID)
 	MarkSpellGlow(spellID, false)
-	if NS.db and NS.db.glowEnabled then
-		Ticker.RequestUpdate()
-	end
+	Ticker.RequestUpdate()
 end
 
 -- ---------------------------------------------------------------------
