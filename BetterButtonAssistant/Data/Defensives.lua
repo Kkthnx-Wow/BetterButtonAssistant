@@ -20,6 +20,49 @@ local _, NS = ...
 local UnitClass = NS.UnitClass
 local GetSpecialization = NS.GetSpecialization
 local IsSpellKnown = NS.IsSpellKnown
+local IsPlayerSpell = NS.IsPlayerSpell
+local C_SpellBook_IsSpellInSpellBook = NS.C_SpellBook_IsSpellInSpellBook
+
+-- Whether the player actually has a spell. IsSpellKnown by itself misses many
+-- talent-granted actives, so we layer IsPlayerSpell and the spellbook on top,
+-- with a choice-node guard so unpicked talent options do not slip through.
+local function IsAvailable(id)
+	if IsSpellKnown then
+		local ok, known = NS.pcall(IsSpellKnown, id)
+		if ok and known then
+			return true
+		end
+		-- Second arg true also covers pet spells and a few extra cases.
+		local ok2, known2 = NS.pcall(IsSpellKnown, id, true)
+		if ok2 and known2 then
+			return true
+		end
+	end
+	if IsPlayerSpell then
+		local ok, known = NS.pcall(IsPlayerSpell, id)
+		if ok and known then
+			return true
+		end
+	end
+	if C_SpellBook_IsSpellInSpellBook then
+		local bank = Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player
+		if bank then
+			local ok, inBook = NS.pcall(C_SpellBook_IsSpellInSpellBook, id, bank)
+			if ok and inBook then
+				-- The spellbook returns true for every option in a talent choice row,
+				-- even the ones you did not pick. If both authoritative checks said no,
+				-- treat it as an unpicked talent and reject.
+				local knownNo = IsSpellKnown and not IsSpellKnown(id)
+				local playerNo = not (IsPlayerSpell and IsPlayerSpell(id))
+				if knownNo and playerNo then
+					return false
+				end
+				return true
+			end
+		end
+	end
+	return false
+end
 
 -- Spell IDs are the standard live values any defensive tracker keys off.
 NS.CLASS_DEFENSIVE_DEFAULTS = {
@@ -89,15 +132,10 @@ function NS.ResolveDefaultDefensives()
 		return {}
 	end
 
-	if not IsSpellKnown then
-		return base
-	end
-
 	local out = {}
 	for i = 1, #base do
 		local id = base[i]
-		local ok, known = NS.pcall(IsSpellKnown, id)
-		if ok and known then
+		if IsAvailable(id) then
 			out[#out + 1] = id
 		end
 	end

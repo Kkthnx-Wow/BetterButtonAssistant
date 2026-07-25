@@ -166,10 +166,12 @@ NS.IsMouseButtonDown = IsMouseButtonDown
 -- so typing a key that happens to match the suggestion's bind doesn't blink the button.
 NS.GetCurrentKeyBoardFocus = GetCurrentKeyBoardFocus
 
--- Gap-closer eligibility: IsSpellKnown is form-independent (unlike IsSpellAvailable,
--- which rejects a known-but-not-instantly-castable mover), so it's the right "does the
--- player actually have this" gate for the curated list.
+-- "Does the player have this spell" gate for the curated defensive and gap-closer
+-- lists. IsSpellKnown alone is too strict (it misses a lot of talent-granted actives),
+-- so we also fall back to IsPlayerSpell and the spellbook. Form-independent, unlike
+-- IsSpellAvailable which rejects a known-but-not-instantly-castable spell.
 NS.IsSpellKnown = IsSpellKnown
+NS.IsPlayerSpell = IsPlayerSpell
 
 -- Tooltip on hover, and optional Masque skinning.
 NS.GameTooltip = GameTooltip
@@ -371,7 +373,7 @@ NS.defaults = {
 	-- Personal defensives: per-spec spell list (Advanced) shown as icons on the left.
 	-- Glow when ready + health gate passes (secret health in combat = fail open).
 	defensivesEnabled = false,
-	defensiveMax = 2, -- how many defensive icons to show at once (up to MAX_DEFENSIVE_SLOTS)
+	defensiveMax = 4, -- how many defensive icons to show at once (up to MAX_DEFENSIVE_SLOTS)
 	defensiveSize = 32,
 	defensiveSpacing = 4,
 	defensiveGlow = true,
