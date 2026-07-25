@@ -89,7 +89,7 @@ function NS.UpdateRangeReadout()
 	-- Honest band: "n-m yd", "<m yd" for the melee bracket (lower bound 0), or "n+ yd"
 	-- when the target is beyond our longest checker. Past the cap the exact distance is
 	-- unactionable, so clamp to "<cap>+ yd". Only repaint when the text actually changes
-	-- (the tick runs many times a second; the band rarely moves between reads).
+	-- (the tick runs many times a second, the band rarely moves between reads).
 	local text
 	if minR >= RANGE_READOUT_CAP then
 		text = string_format("%d+ yd", RANGE_READOUT_CAP)
@@ -106,7 +106,7 @@ function NS.UpdateRangeReadout()
 	end
 
 	-- Color the readout in/out of range. Default source is the suggested spell's
-	-- own range; a per-spec list (Advanced) overrides when filled in.
+	-- own range, a per-spec list (Advanced) overrides when filled in.
 	-- IsSpellInRange returns are plain (SecretArguments only, Resources 12.0.7).
 	local inRange = NS.IsTargetInSpecRange and NS.IsTargetInSpecRange()
 	if inRange == nil then

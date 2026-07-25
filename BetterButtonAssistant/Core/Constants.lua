@@ -28,7 +28,7 @@ NS.string_lower = string.lower
 NS.tostring = tostring
 NS.wipe = wipe
 -- Midnight (12.0) secret-value detector. Fetched via _G because it doesn't exist
--- on pre-Midnight clients (and isn't in the static API set); nil there is fine —
+-- on pre-Midnight clients (and isn't in the static API set), nil there is fine,
 -- every `issecretvalue and ...` guard becomes a no-op on clients without Secrets.
 NS.issecretvalue = rawget(_G, "issecretvalue")
 NS.RunNextFrame = rawget(_G, "RunNextFrame")
@@ -66,7 +66,7 @@ NS.C_ActionBar_GetActionCooldown = C_ActionBar and C_ActionBar.GetActionCooldown
 NS.C_ActionBar_GetActionCooldownDuration = C_ActionBar and C_ActionBar.GetActionCooldownDuration
 NS.C_Spell_GetOverrideSpell = C_Spell and C_Spell.GetOverrideSpell
 NS.C_Spell_GetSpellCooldownDuration = C_Spell and C_Spell.GetSpellCooldownDuration
--- Range / usability state (tullaRange-style coloring of the suggestion button).
+-- Range and usability state for coloring the suggestion button.
 NS.C_Spell_IsSpellUsable = C_Spell and C_Spell.IsSpellUsable
 NS.C_Spell_IsSpellInRange = C_Spell and C_Spell.IsSpellInRange
 NS.UnitClass = UnitClass
@@ -102,7 +102,7 @@ NS.GetSpecializationInfo = GetSpecializationInfo
 NS.GetPhysicalScreenSize = GetPhysicalScreenSize
 
 -- Interrupt indicator + nameplate counter. Spellbook membership and override
--- resolution are static/player-owned; nameplate tokens + attackability are public.
+-- resolution are static/player-owned, nameplate tokens + attackability are public.
 NS.C_SpellBook_IsSpellInSpellBook = C_SpellBook and C_SpellBook.IsSpellInSpellBook
 NS.C_NamePlate = C_NamePlate
 -- Soothe / enrage cue: DispelType color curve sink (NeverSecret auraInstanceID + secret alpha).
@@ -110,15 +110,15 @@ NS.C_UnitAuras = C_UnitAuras
 NS.C_CurveUtil = C_CurveUtil
 NS.CreateColor = CreateColor
 
--- Range module (item-distance estimate). Item info/load are static data; item
+-- Range module (item-distance estimate). Item info/load are static data, item
 -- range checks against a unit can be secret in combat (guarded at the call site).
 NS.C_Item_GetItemInfo = C_Item and C_Item.GetItemInfo
 NS.C_Item_IsItemInRange = C_Item and C_Item.IsItemInRange
 NS.C_Item_RequestLoadItemDataByID = C_Item and C_Item.RequestLoadItemDataByID
 
--- One interrupt per class line; the first one present in the spellbook wins, then
+-- One interrupt per class line, the first one present in the spellbook wins, then
 -- we resolve its active override (e.g. talented variants). Reimplemented as our
--- own table rather than copied — same well-known interrupt IDs any tracker uses.
+-- own table rather than copied, same well-known interrupt IDs any tracker uses.
 NS.INTERRUPT_SPELLS = {
 	47528, -- Mind Freeze (Death Knight)
 	183752, -- Disrupt (Demon Hunter)
@@ -139,10 +139,10 @@ NS.INTERRUPT_SPELLS = {
 	351338, -- Quell (Evoker)
 }
 
--- Enrage-dispel ("soothe") abilities. Ordered; first known usable entry wins.
--- `requires` = talent spell IDs — any one known unlocks the soothe (JustAC /
--- SpellEffect Dispel+Enrage). Overlay on the interrupt companion via
--- C_UnitAuras.GetAuraDispelTypeColor (DispelType 9); never branch on enrage.
+-- Enrage-dispel ("soothe") abilities. Ordered, first known usable entry wins.
+-- `requires` = talent spell IDs, any one known unlocks the soothe. Overlay on
+-- the interrupt companion via C_UnitAuras.GetAuraDispelTypeColor (DispelType 9),
+-- never branch on the enrage value itself.
 NS.SOOTHE_SPELLS = {
 	{ id = 2908 }, -- Soothe (Druid)
 	{ id = 19801 }, -- Tranquilizing Shot (Hunter)
@@ -159,7 +159,7 @@ NS.SOOTHE_MAX_AURA_SLOTS = 5
 NS.PoolPowerCache = {}
 
 -- Key-press flash feedback. CreateKeyChordStringUsingMetaKeyState builds the canonical
--- chord string ("ALT-CTRL-SHIFT-KEY", Blizzard's own binding order — see
+-- chord string ("ALT-CTRL-SHIFT-KEY", Blizzard's own binding order, see
 -- Blizzard_SharedXML/BindingUtil.lua) so a pressed key normalizes to the exact same
 -- string our stored binds came from. IsMouseButtonDown lets us catch mouse-button
 -- presses, which never reach OnKeyDown.
@@ -207,12 +207,12 @@ NS.SpecDefaults = {
 	-- for this spec (any listed spell in range => "in range"). Empty = neutral.
 	spellRangeList = "",
 	-- Per-spec personal defensives (comma-separated spell IDs). Shown as companion icons
-	-- when enabled account-wide; glow when off cooldown, usable, and the health gate
+	-- when enabled account-wide, glow when off cooldown, usable, and the health gate
 	-- passes (threshold 0 = always when ready).
 	defensiveSpellList = "",
-	defensiveHealthThreshold = 0, -- percent; 0 disables the health gate
+	defensiveHealthThreshold = 0, -- percent, 0 disables the health gate
 	-- Per-spec gap closers (comma-separated spell IDs). Shown as a companion icon while
-	-- the target sits beyond melee range; first known + ready + in-range entry wins.
+	-- the target sits beyond melee range, first known + ready + in-range entry wins.
 	-- Curated per spec by the player (drag movement spells in), like the defensive list.
 	gapCloserSpellList = "",
 }
@@ -223,11 +223,11 @@ NS.SpecSpellRangeCache = {}
 NS.SpecDefensiveCache = {}
 NS.SpecGapCloserCache = {}
 
--- Max companion slots (pool size at creation; actual visible count comes from settings).
+-- Max companion slots (pool size at creation, actual visible count comes from settings).
 NS.MAX_QUEUE_SLOTS = 5
 NS.MAX_DEFENSIVE_SLOTS = 4
 -- Gap closer shows one icon at a time (the highest-priority ready mover), so a single
--- frame is all we ever need — kept as a constant for symmetry with the other companions.
+-- frame is all we ever need, kept as a constant for symmetry with the other companions.
 NS.MAX_GAPCLOSER_SLOTS = 1
 
 -- Glow color presets
@@ -258,7 +258,7 @@ NS.defaults = {
 	hideWhenMounted = false, -- also hides in druid travel/flight form
 
 	-- When the button is shown at all. "Always" keeps it up (faded per the alpha
-	-- settings); the others hide it unless the condition holds.
+	-- settings), the others hide it unless the condition holds.
 	--   Always | HasTarget | InCombat | TargetInCombat
 	showWhen = "Always",
 
@@ -286,9 +286,9 @@ NS.defaults = {
 	interruptUnit = "target",
 	-- Show a proc-style glow while the watched unit has a publicly-known interruptible
 	-- cast/channel up and your interrupt is ready. Secret interruptible flags do not
-	-- drive the glow; alpha still routes through SetAlphaFromBoolean.
+	-- drive the glow, alpha still routes through SetAlphaFromBoolean.
 	interruptGlow = true,
-	-- Enrage cleanse overlay on the interrupt companion slot (JustAC-style).
+	-- Enrage cleanse overlay on the interrupt companion slot.
 	-- When the watched unit has a DispelType-9 buff and you have a soothe, a green
 	-- cue draws above the kick (soothe visually wins). Uses GetAuraDispelTypeColor.
 	sootheEnabled = false,
@@ -306,7 +306,7 @@ NS.defaults = {
 	nameplateCounterMin = 1, -- only show once at least this many enemies are up
 
 	-- Target range readout: an estimated distance (in yards) to the current target,
-	-- shown below the button. The number comes from the item-distance module; its
+	-- shown below the button. The number comes from the item-distance module, its
 	-- color comes from the per-spec spell-range list (in range = green, out = red).
 	rangeReadoutEnabled = false,
 	rangeReadoutCombatOnly = false,
@@ -356,9 +356,9 @@ NS.defaults = {
 	checkVisibleButton = true, -- affects GetNextCastSpell on some setups
 
 	-- Queue bar (v3, queue-first): the display is a queue of upcoming Assisted
-	-- Combat spells. Icon 1 is the classic main button; icons 2+ come from
+	-- Combat spells. Icon 1 is the classic main button, icons 2+ come from
 	-- Engines/Queue.lua (rotation list, procs floated first). queueLength is the
-	-- TOTAL icon count including the main button — set 1 for the classic
+	-- TOTAL icon count including the main button, set 1 for the classic
 	-- single-button look. queueGrowth is the direction the trail extends.
 	queueLength = 4,
 	queueIconSize = 34,
@@ -381,7 +381,7 @@ NS.defaults = {
 	defensiveCombatOnly = false,
 
 	-- Gap closer: per-spec list (Advanced) surfaced as a single companion icon when the
-	-- target is past melee. Off by default; the list is empty until the player fills it.
+	-- target is past melee. Off by default, the list is empty until the player fills it.
 	gapCloserEnabled = false,
 	gapCloserSize = 36,
 	gapCloserSpacing = 4,
@@ -390,23 +390,22 @@ NS.defaults = {
 	gapCloserGlowColor = "blue",
 	gapCloserCombatOnly = false,
 	-- Target counts as "out of melee" beyond this many yards (LibRangeCheck min band).
-	-- 5yd is the standard melee reach; kept configurable for hunters/edge specs.
+	-- 5yd is the standard melee reach, kept configurable for hunters/edge specs.
 	gapCloserMeleeYards = 5,
 
 	-- Key-press flash: pulse the main button when the pressed key matches the current
-	-- suggestion's keybind. Pure input feedback — no secret values, no combat cost when
-	-- the detector is idle. Default on; it only fires on a confirmed match.
+	-- suggestion's keybind. Pure input feedback, no secret values, no combat cost when
+	-- the detector is idle. Default on, it only fires on a confirmed match.
 	flashOnKeyPress = true,
 
 	updateRate = 0.12,
 	updateRateOOC = 0.25, -- slower polling out of combat to cut idle CPU
 
-	-- SavedVariables schema; bump NS.SCHEMA_VERSION when adding migrations.
+	-- SavedVariables schema, bump NS.SCHEMA_VERSION when adding migrations.
 	schemaVersion = 3,
 
-	-- Range / usability coloring of the suggestion button (tullaRange-style).
-	-- Each color is { r, g, b }; the suggestion icon is desaturated for the
-	-- oor / oom states to match tullaRange's defaults.
+	-- Range and usability coloring of the suggestion button. Each color is
+	-- { r, g, b }. The icon desaturates for the out-of-range and out-of-power states.
 	rangeColoring = true,
 	colorNormal = { 1, 1, 1 }, -- castable & in range
 	colorOOR = { 1, 0.3, 0.1 }, -- out of range

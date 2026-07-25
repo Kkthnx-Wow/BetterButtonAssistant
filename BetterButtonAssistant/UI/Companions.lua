@@ -9,17 +9,17 @@ local _, NS = ...
 -- next to the button, the next chains past it, so nothing overlaps.
 --
 -- Features plug in through a small registry (all optional):
---   Companions.RegisterPrimary(fn)  — anchored FIRST (the interrupt slot);
+--   Companions.RegisterPrimary(fn) , anchored FIRST (the interrupt slot);
 --                                     fn allocates its own side space.
---   Companions.RegisterGroup(spec)  — a stackable icon group. spec fields
+--   Companions.RegisterGroup(spec) , a stackable icon group. spec fields
 --                                     (all functions, evaluated per pass):
 --                                       frames() -> array|nil, enabled(),
 --                                       size(), gap(), position()
 --                                     Groups on the same side merge into one
 --                                     centered stack in registration order.
---   Companions.RegisterPost(fn)     — anchored LAST (queue bar, readouts);
+--   Companions.RegisterPost(fn)    , anchored LAST (queue bar, readouts);
 --                                     may read GetSideUsed() for chaining.
---   Companions.RegisterSig(fn)      — extra layout-signature material; the
+--   Companions.RegisterSig(fn)     , extra layout-signature material, the
 --                                     relayout only runs when the combined
 --                                     signature changes (cheap per tick).
 -- ---------------------------------------------------------------------
@@ -105,7 +105,7 @@ end
 
 -- Positions a list of {f, size, gap} records as a centered stack on one side of
 -- the main button. Vertical stack (left/right) centered on the button's Y
--- midpoint; horizontal row (above/below) centered on its X midpoint.
+-- midpoint, horizontal row (above/below) centered on its X midpoint.
 local function PositionCompanionGroup(items, position)
 	if #items == 0 then return end
 	local frame = NS.frame

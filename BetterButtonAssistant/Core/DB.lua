@@ -4,7 +4,7 @@ local _, NS = ...
 -- SavedVariables / per-spec configuration
 --
 -- Defaults live in Core/Constants.lua (NS.defaults / NS.SpecDefaults).
--- MigrateDatabase runs before CopyDefaults on load; bump NS.SCHEMA_VERSION
+-- MigrateDatabase runs before CopyDefaults on load, bump NS.SCHEMA_VERSION
 -- when adding steps.
 -- ---------------------------------------------------------------------
 
@@ -108,7 +108,7 @@ function NS.MigrateDatabase(db)
 	if version < 3 then
 		-- v2 -> v3: the queue PREVIEW becomes the queue-first display.
 		--   queueEnabled + queueCount -> queueLength (total icons incl. the main
-		--   button; 1 = classic single-button look)
+		--   button, 1 = classic single-button look)
 		if db.queueEnabled ~= nil then
 			if db.queueEnabled then
 				db.queueLength = (NS.tonumber(db.queueCount) or 3) + 1

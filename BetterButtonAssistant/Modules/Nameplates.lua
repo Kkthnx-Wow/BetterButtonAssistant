@@ -4,7 +4,7 @@ local _, NS = ...
 -- Nameplate enemy counter
 --
 -- A small count above the button of how many attackable enemies have a
--- nameplate up — a cheap "how many things are on me" readout for AoE
+-- nameplate up, a cheap "how many things are on me" readout for AoE
 -- decisions. The set of plates only changes on NAME_PLATE_UNIT_ADDED /
 -- REMOVED, so we recount only there and the per-tick render reads the
 -- cached count O(1).
@@ -39,7 +39,7 @@ local function CountEnemyNameplates()
 		local token = plate and plate.namePlateUnitToken
 		if token then
 			local attackable = UnitCanAttack("player", token)
-			-- In instances attackability can be secret; counting the plate anyway is
+			-- In instances attackability can be secret, counting the plate anyway is
 			-- intentional fail-open (friendly nameplates are off by default).
 			if issecretvalue and issecretvalue(attackable) then
 				n = n + 1
@@ -82,7 +82,7 @@ function NS.UpdateNameplateCounter()
 	end
 end
 
--- Recount (only on plate add/remove) then render. This is the event handler; the
+-- Recount (only on plate add/remove) then render. This is the event handler, the
 -- per-tick path uses the cached count via NS.UpdateNameplateCounter above.
 function NS.RefreshNameplateCount()
 	nameplateEnemyCount = CountEnemyNameplates()
@@ -118,7 +118,7 @@ function NS.LayoutNameplateCounter()
 	end
 end
 
--- The plate set only changes on these events; recount there, render from cache.
+-- The plate set only changes on these events, recount there, render from cache.
 NS.Events.Register({
 	NAME_PLATE_UNIT_ADDED = NS.RefreshNameplateCount,
 	NAME_PLATE_UNIT_REMOVED = NS.RefreshNameplateCount,

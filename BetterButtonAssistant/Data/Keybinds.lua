@@ -15,7 +15,7 @@ local math_floor = math.floor
 local math_ceil = math.ceil
 local C_Spell_GetOverrideSpell = NS.C_Spell_GetOverrideSpell
 local FindSpellOverrideByID = NS.FindSpellOverrideByID
--- Midnight (12.0) secret-value detector; nil on pre-Midnight clients (no-op guard).
+-- Midnight (12.0) secret-value detector, nil on pre-Midnight clients (no-op guard).
 local issecretvalue = NS.issecretvalue
 
 function NS.improvedGetBindingText(binding)
@@ -40,7 +40,7 @@ end
 
 -- Returns the spell currently displayed/executed for a base spell when Blizzard's
 -- override systems are active (proc transforms, stance/form replacements, talent
--- replacements). Cached per rebuild window; callers must not compare secret IDs.
+-- replacements). Cached per rebuild window, callers must not compare secret IDs.
 function NS.GetDisplaySpellID(spellID)
 	if not spellID or spellID == 0 then
 		return spellID
@@ -82,7 +82,7 @@ function NS.StoreKeybindInfo(page, key, aType, id, console)
 	-- the 3rd GetActionInfo return (subType) arrives here as `console`, and an
 	-- assisted-combat slot reports subType == "assistedcombat". Its resolved spell
 	-- changes every GCD, so caching a binding for it would map whatever spell is
-	-- currently suggested onto the one-button assist key (transient and wrong). The
+	-- currently suggested onto the assist key (transient and wrong). The
 	-- spell's real keybind on an actual bar slot is still captured separately.
 	if console == "assistedcombat" or (aType == "spell" and id == "assistedcombat") then
 		return
@@ -91,7 +91,7 @@ function NS.StoreKeybindInfo(page, key, aType, id, console)
 	local keys = NS.Hotkeys
 
 	-- We key the database by the action's ID string (the spell ID we later look the
-	-- keybind up by). Items never get queried — the suggestion is always a spell —
+	-- keybind up by). Items never get queried, the suggestion is always a spell,
 	-- so item slots are only relevant when a macro resolves to a spell (handled below).
 	local action = NS.tostring(id)
 
@@ -336,8 +336,8 @@ function NS.ReadKeybindings(event)
 end
 
 -- Returns the best keybind text for an action entry. Upper-case abbreviations
--- are always used (the "display" / "console" parameter path was dead code —
--- every caller passes one argument — and has been removed for clarity).
+-- are always used (the "display" / "console" parameter path was dead code,
+-- every caller passes one argument, and has been removed for clarity).
 --
 -- Bar priority order: Druid and Rogue form/stealth bar ordering is resolved via
 -- GetShapeshiftFormID() (returns the stable form spell/type ID) so form
@@ -411,8 +411,8 @@ function NS.GetKeyBindForSpellID(identifier)
 		return cached
 	end
 
-	-- Instant lookup from the database. Try all spell variants JustAC taught us
-	-- matter in practice: original ID, base ID, and current display/override ID.
+	-- Instant lookup from the database. Try every spell variant that matters in
+	-- practice, the original ID, the base ID, and the current display or override ID.
 	-- This catches proc/form/talent transforms without scanning action bars.
 	local baseID = NS.FindBaseSpellByID(identifier) or identifier
 	local displayID = NS.GetDisplaySpellID(identifier)
@@ -469,4 +469,4 @@ function NS.GetKeyBindForSpellID(identifier)
 	return cache[identifier]
 end
 
--- Keybind cache is wiped at the top of ReadKeybindings; no separate wipe function needed.
+-- Keybind cache is wiped at the top of ReadKeybindings, no separate wipe function needed.

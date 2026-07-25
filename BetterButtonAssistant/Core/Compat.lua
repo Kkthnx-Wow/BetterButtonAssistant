@@ -9,7 +9,7 @@ local _, NS = ...
 -- extracted from the main file.
 -- ---------------------------------------------------------------------
 
--- Midnight (12.0) secret-value detector; nil on pre-Midnight clients (no-op guard).
+-- Midnight (12.0) secret-value detector, nil on pre-Midnight clients (no-op guard).
 local issecretvalue = NS.issecretvalue
 
 function NS.SafeCallAssisted(fn, arg)
@@ -17,7 +17,7 @@ function NS.SafeCallAssisted(fn, arg)
 		return false
 	end
 
-	-- Single protected call. GetNextCastSpell is a documented, stable API; the
+	-- Single protected call. GetNextCastSpell is a documented, stable API, the
 	-- pcall is only here to swallow rare transient errors (e.g. mid spec swap)
 	-- without breaking the ~8/sec update tick.
 	local ok, a, b, c, d, e = NS.pcall(fn, arg)
@@ -38,7 +38,7 @@ function NS.IsAssistedCombatAvailable()
 	return NS.C_AssistedCombat_GetNextCastSpell ~= nil
 end
 
--- Secret spell IDs cannot be compared with ==; use this instead of `a ~= b` on hot paths.
+-- Secret spell IDs cannot be compared with ==, use this instead of `a ~= b` on hot paths.
 function NS.SpellIDChanged(prev, cur)
 	if prev == nil and cur == nil then
 		return false
@@ -57,7 +57,7 @@ function NS.SpellIDChanged(prev, cur)
 	return prev ~= cur
 end
 
--- True when sid is a non-nil spell ID we can use (non-zero, or secret — can't compare).
+-- True when sid is a non-nil spell ID we can use (non-zero, or secret, can't compare).
 function NS.AcceptSpellID(sid)
 	if not sid then
 		return false

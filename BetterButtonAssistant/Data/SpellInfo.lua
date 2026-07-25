@@ -5,7 +5,7 @@ local _, NS = ...
 --
 -- Spell & item validators for the settings editors, comma-list parsing,
 -- the per-spec memoized spell lists (range / defensives / gap closers),
--- the defensive health gate, and the tullaRange-style action state.
+-- the defensive health gate, and the range and usability action state.
 -- ---------------------------------------------------------------------
 
 -- File-level locals for hot-path performance (avoids NS.* table lookup overhead).
@@ -16,7 +16,7 @@ local C_Spell_GetSpellInfo = NS.C_Spell_GetSpellInfo
 local C_Spell_GetSpellTexture = NS.C_Spell_GetSpellTexture
 local C_Spell_IsSpellUsable = NS.C_Spell_IsSpellUsable
 local C_Spell_IsSpellInRange = NS.C_Spell_IsSpellInRange
--- Midnight (12.0) secret-value detector; nil on pre-Midnight clients (no-op guard).
+-- Midnight (12.0) secret-value detector, nil on pre-Midnight clients (no-op guard).
 local issecretvalue = NS.issecretvalue
 
 function NS.ValidateSpellID(spellID)
@@ -39,13 +39,13 @@ function NS.ValidateSpellID(spellID)
 end
 
 -- Defensive list editor: valid spells that Blizzard does not flag as external
--- defensives get an orange warning (still accepted — player may know better).
+-- defensives get an orange warning (still accepted, player may know better).
 function NS.ValidateDefensiveSpellID(spellID)
 	local id, text, valid, texture = NS.ValidateSpellID(spellID)
 	if valid and NS.C_Spell_IsExternalDefensive then
 		local ok, isDef = NS.pcall(NS.C_Spell_IsExternalDefensive, id)
 		if ok and isDef == false then
-			text = text .. " — not flagged as defensive"
+			text = text .. ", not flagged as defensive"
 		end
 	end
 	return id, text, valid, texture
@@ -135,7 +135,7 @@ end
 
 -- Whether the target is within range of any spell in the spec's range list.
 -- Returns true / false / nil (nil = no list or no usable info).
--- IsSpellInRange: SecretArguments only — return is plain (Resources 12.0.7).
+-- IsSpellInRange: SecretArguments only, return is plain (Resources 12.0.7).
 function NS.IsTargetInSpecRange()
 	if not C_Spell_IsSpellInRange then
 		return nil
@@ -188,7 +188,7 @@ function NS.GetSpecDefensiveList()
 end
 
 -- Health gate for defensives. threshold 0 = always pass. Secret health in combat
--- fails open (show readiness) — we cannot compare secret numbers in tainted code.
+-- fails open (show readiness), we cannot compare secret numbers in tainted code.
 function NS.PlayerHealthAtOrBelowThreshold(threshold)
 	threshold = threshold or 0
 	if threshold <= 0 then
@@ -255,7 +255,7 @@ end
 
 -- True when the current target sits beyond melee reach, so a gap closer is worth
 -- surfacing. Reads the Range module's yard band (LibRangeCheck, item fallback). A nil
--- band means "can't measure" — we fail SAFE (return false) so we never nag with a gap
+-- band means "can't measure", we fail SAFE (return false) so we never nag with a gap
 -- closer when the distance is actually unknown. minR is the band's lower bound, so
 -- minR >= meleeYards means the target is definitely at/past melee, not straddling it.
 function NS.IsTargetBeyondMelee()
@@ -268,13 +268,12 @@ function NS.IsTargetBeyondMelee()
 end
 
 -- ---------------------------------------------------------------------
--- Action state (range / usability) – ported from tullaRange
+-- Action state (range and usability)
 --
--- tullaRange operates on action-bar SLOTS via IsUsableAction / IsActionInRange.
--- Our suggestion button is keyed off a spellID instead, so we use the spell
--- equivalents: C_Spell.IsSpellUsable (isUsable, insufficientPower) and
--- C_Spell.IsSpellInRange (true / false / nil). The returned state string maps
--- onto the same buckets tullaRange uses: "normal", "oor", "oom", "unusable".
+-- The suggestion is keyed off a spellID, so we read the spell-level state,
+-- C_Spell.IsSpellUsable (isUsable, insufficientPower) and C_Spell.IsSpellInRange
+-- (true, false, or nil). The returned state string is one of "normal", "oor",
+-- "oom", "unusable".
 -- ---------------------------------------------------------------------
 function NS.GetActionState(spellID, unit)
 	if not spellID then
@@ -289,16 +288,16 @@ function NS.GetActionState(spellID, unit)
 	end
 
 	-- Range: IsSpellInRange returns true (in range), false (out of range), or nil
-	-- (no valid range check – e.g. no target, or a spell with no range). Only an
-	-- explicit false counts as out-of-range, exactly like tullaRange.
+	-- (no valid range check, like no target or a spell with no range). Only an
+	-- explicit false counts as out of range.
 	local outOfRange = false
 	if C_Spell_IsSpellInRange then
 		local inRange = C_Spell_IsSpellInRange(spellID, unit)
-		-- Explicit false only — nil means "no valid range check".
+		-- Explicit false only, nil means "no valid range check".
 		outOfRange = inRange == false
 	end
 
-	-- IsSpellUsable: SecretArguments only — returns are plain (Resources 12.0.7).
+	-- IsSpellUsable: SecretArguments only, returns are plain (Resources 12.0.7).
 	local state
 	if isUsable then
 		state = outOfRange and "oor" or "normal"

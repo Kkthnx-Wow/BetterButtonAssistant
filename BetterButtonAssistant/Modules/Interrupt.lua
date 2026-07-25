@@ -10,7 +10,7 @@ local _, NS = ...
 -- UNIT_AURA), which is why they live in one module.
 -- ---------------------------------------------------------------------
 
--- Midnight (12.0) secret-value detector; nil on pre-Midnight clients (no-op guard).
+-- Midnight (12.0) secret-value detector, nil on pre-Midnight clients (no-op guard).
 local issecretvalue = NS.issecretvalue
 local math_floor = NS.math_floor
 
@@ -52,7 +52,7 @@ local sootheSpellID
 local sootheSelectorCurve -- DispelType-9 step curve, or false if unavailable
 
 -- =====================================================================
--- Interrupt indicator  (MODULE: Companions — Modules/Companions.lua)
+-- Interrupt indicator  (MODULE: Companions, Modules/Companions.lua)
 -- =====================================================================
 local INTERRUPT_DIM = 0.25 -- nothing to kick / out of range / on cooldown-ish
 local INTERRUPT_ON_CD = 0.5 -- castable target but our interrupt is down
@@ -85,7 +85,7 @@ local function EnsureInterruptFrame()
 			return name or ("Interrupt (spell " .. interruptSpellID .. ")")
 		end,
 		function()
-			-- NOTE: cannot call ActiveInterruptUnit() here — it is declared
+			-- NOTE: cannot call ActiveInterruptUnit() here, it is declared
 			-- later in the file, so Lua 5.1 resolves it as a global (nil).
 			-- Inline the essential watch-unit resolution directly instead.
 			local setting = (NS.db and NS.db.interruptUnit) or "target"
@@ -111,7 +111,7 @@ local function EnsureInterruptFrame()
 			end
 			local unitLabel = uName or unit
 			if castMode then
-				return unitLabel .. " is casting — interrupt!"
+				return unitLabel .. " is casting, interrupt!"
 			elseif UnitExists(unit) then
 				return "Watching " .. unitLabel .. " (no cast)"
 			end
@@ -134,7 +134,7 @@ function NS.DetectInterruptSpell()
 	local bank = Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player
 	for i = 1, #INTERRUPT_SPELLS do
 		local id = INTERRUPT_SPELLS[i]
-		-- The API signature has varied across builds; try with the bank, then without.
+		-- The API signature has varied across builds, try with the bank, then without.
 		local known
 		if bank ~= nil then
 			local ok, res = NS.pcall(C_SpellBook_IsSpellInSpellBook, id, bank)
@@ -165,9 +165,9 @@ end
 
 -- ---------------------------------------------------------------------
 -- Enrage soothe overlay (DispelType 9 via GetAuraDispelTypeColor)
--- Separate frame pinned over the interrupt icon — not a child, because the
+-- Separate frame pinned over the interrupt icon, not a child, because the
 -- kick dims/hides with no cast while soothe must show for enrage alone.
--- Slot alphas are engine-secret; we never branch on "is enraged".
+-- Slot alphas are engine-secret, we never branch on "is enraged".
 -- ---------------------------------------------------------------------
 
 local function IsSpellInPlayerBook(spellID)
@@ -311,7 +311,7 @@ local function BuildSootheSlot(cue, sz)
 	hk:SetPoint("TOPRIGHT", slot, "TOPRIGHT", -3, -3)
 	slot.hotkeyText = hk
 
-	-- Small clone of the enrage buff icon (texture sink; never read the ID).
+	-- Small clone of the enrage buff icon (texture sink, never read the ID).
 	local auraSz = math_floor(sz * 0.7)
 	local aura = NS.CreateFrame("Frame", nil, slot)
 	aura:SetSize(auraSz, auraSz)
@@ -417,7 +417,7 @@ local function DriveSootheCue(unit)
 	local gadtc = C_UnitAuras and C_UnitAuras.GetAuraDispelTypeColor
 
 	local readiness = sootheSpellID and RenderCooldownReadiness(cue.cooldown, sootheSpellID) or nil
-	-- Probe host only — never leave a swipe over the kick icon.
+	-- Probe host only, never leave a swipe over the kick icon.
 	if cue.cooldown then
 		cue.cooldown:Clear()
 		cue.cooldown:Hide()
@@ -426,7 +426,7 @@ local function DriveSootheCue(unit)
 	local live = sel and gadbi and gadtc and sootheSpellID and not onCd
 		and unit and UnitExists(unit) and UnitCanAttack("player", unit)
 
-	-- Range gate — IsSpellInRange returns are plain (SecretArguments only).
+	-- Range gate, IsSpellInRange returns are plain (SecretArguments only).
 	if live and C_Spell_IsSpellInRange then
 		local inRange = C_Spell_IsSpellInRange(sootheSpellID, unit)
 		if inRange == false then
@@ -442,9 +442,9 @@ local function DriveSootheCue(unit)
 			anyAura = true
 			NS.pcall(function()
 				local c = gadtc(unit, a.auraInstanceID, sel)
-				slot:SetAlpha(c.a) -- secret in combat; 1 iff DispelType 9
+				slot:SetAlpha(c.a) -- secret in combat, 1 iff DispelType 9
 			end)
-			-- Pass-through enrage buff icon (texture sink; never read).
+			-- Pass-through enrage buff icon (texture sink, never read).
 			if slot.auraIcon and a.icon then
 				slot.auraIcon:SetTexture(a.icon)
 			end
@@ -453,7 +453,7 @@ local function DriveSootheCue(unit)
 		end
 	end
 
-	-- Green glow on every slot; invisible slots stay alpha 0 so the OR is render-only.
+	-- Green glow on every slot, invisible slots stay alpha 0 so the OR is render-only.
 	-- Fail-closed: confirmed ready only (same rule as kick / defensives).
 	local wantGlow = live and readiness == true
 	for i = 1, SOOTHE_MAX_AURA_SLOTS do
@@ -597,7 +597,7 @@ function NS.UpdateInterrupt()
 		return
 	end
 
-	-- Range gate — IsSpellInRange returns are plain (SecretArguments only).
+	-- Range gate, IsSpellInRange returns are plain (SecretArguments only).
 	if C_Spell_IsSpellInRange then
 		local inRange = C_Spell_IsSpellInRange(interruptSpellID, unit)
 		if inRange == false then
@@ -656,7 +656,7 @@ function NS.UpdateInterrupt()
 		end
 	end
 
-	-- Soothe overlay: same unit footprint; draws above kick when DispelType-9 is up.
+	-- Soothe overlay: same unit footprint, draws above kick when DispelType-9 is up.
 	NS.UpdateSoothe()
 end
 

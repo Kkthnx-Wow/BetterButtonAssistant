@@ -8,7 +8,7 @@ local ADDON_NAME, NS = ...
 -- the master per-tick NS.UpdateNow, and the proc-glow event mirror.
 -- ---------------------------------------------------------------------
 
--- Midnight (12.0) secret-value detector; nil on pre-Midnight clients (no-op guard).
+-- Midnight (12.0) secret-value detector, nil on pre-Midnight clients (no-op guard).
 local issecretvalue = NS.issecretvalue
 
 local addonFrame = NS.addonFrame
@@ -107,7 +107,7 @@ addonFrame:RegisterEvent("UPDATE_STEALTH")
 addonFrame:RegisterEvent("PLAYER_TALENT_UPDATE")
 addonFrame:RegisterEvent("TRAIT_CONFIG_UPDATED")
 addonFrame:RegisterEvent("ACTIVE_PLAYER_SPECIALIZATION_CHANGED")
--- PLAYER_SPECIALIZATION_CHANGED is a unit event; only the player's matters.
+-- PLAYER_SPECIALIZATION_CHANGED is a unit event, only the player's matters.
 addonFrame:RegisterUnitEvent("PLAYER_SPECIALIZATION_CHANGED", "player")
 
 -- Visibility drivers. Vehicle events are unit events, so filter to the player to
@@ -130,9 +130,9 @@ addonFrame:RegisterEvent("SPELL_ACTIVATION_OVERLAY_GLOW_SHOW")
 addonFrame:RegisterEvent("SPELL_ACTIVATION_OVERLAY_GLOW_HIDE")
 
 -- The assisted-combat action spell firing means the recommended spell almost
--- certainly just advanced; refresh immediately for a snappier suggestion instead of
+-- certainly just advanced, refresh immediately for a snappier suggestion instead of
 -- waiting for the next tick. This is the synchronous ASSISTED_COMBAT_ACTION_SPELL_CAST
--- event (12.0+); pcall-guarded so registering it is a no-op on clients without it.
+-- event (12.0+), pcall-guarded so registering it is a no-op on clients without it.
 NS.pcall(addonFrame.RegisterEvent, addonFrame, "ASSISTED_COMBAT_ACTION_SPELL_CAST")
 
 -- ---------------------------------------------------------------------
@@ -146,7 +146,7 @@ local function DelayedUpdateKeybindings()
 	end
 	allTimer = NS.C_Timer_After(0.2, function()
 		NS.ReadKeybindings()
-		-- Spec/talent/spellbook may have changed the active interrupt / soothe; re-detect.
+		-- Spec/talent/spellbook may have changed the active interrupt / soothe, re-detect.
 		if NS.db and NS.db.interruptEnabled and NS.DetectInterruptSpell then
 			NS.DetectInterruptSpell()
 		end
@@ -243,7 +243,7 @@ local function OnAddonLoaded(name)
 		if NS.db.framePoint then
 			-- Restore with the point as both anchor and relative point against UIParent,
 			-- matching how OnDragStop now saves it (point + x + y only). This round-trips
-			-- cleanly; the old frameRelPoint form could apply the saved offsets against a
+			-- cleanly, the old frameRelPoint form could apply the saved offsets against a
 			-- mismatched relative point and shift the frame on reload.
 			frame:ClearAllPoints()
 			frame:SetPoint(NS.db.framePoint, NS.UIParent, NS.db.framePoint, NS.db.frameX, NS.db.frameY)
@@ -353,7 +353,7 @@ NS.Events.Register({
 		NS.playerIsMoving = false
 		NS.UpdateNow()
 	end,
-	-- Target change drives visibility; the interrupt module registers its own
+	-- Target change drives visibility, the interrupt module registers its own
 	-- PLAYER_TARGET_CHANGED / PLAYER_FOCUS_CHANGED / cast-event handlers.
 	PLAYER_TARGET_CHANGED = NS.UpdateVisibility,
 

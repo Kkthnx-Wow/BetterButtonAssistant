@@ -82,7 +82,7 @@ local function RegisterAdvancedCanvas(category)
 
 	-- ─── Shared layout helpers ───────────────────────────────────────────────
 
-	-- Thin horizontal rule; drawn from the left margin to the right edge.
+	-- Thin horizontal rule, drawn from the left margin to the right edge.
 	local function Divider(anchor, yOff)
 		local line = content:CreateTexture(nil, "ARTWORK")
 		line:SetHeight(1)
@@ -191,7 +191,7 @@ local function RegisterAdvancedCanvas(category)
 	canvas.defensiveEditor.canvas = canvas
 	canvas.defensiveEditor:SetPoint("TOPLEFT", defAddLabel, "BOTTOMLEFT", 0, -6)
 
-	-- Threshold: single inline row — label | slider | live value label | hint
+	-- Threshold: single inline row, label | slider | live value label | hint
 	local threshLabel = content:CreateFontString(nil, "ARTWORK", "GameFontNormal")
 	threshLabel:SetPoint("TOPLEFT", canvas.defensiveEditor, "BOTTOMLEFT", 0, -12)
 	threshLabel:SetText("Glow at health ≤")
@@ -202,7 +202,7 @@ local function RegisterAdvancedCanvas(category)
 	canvas.defensiveThreshold:SetMinMaxValues(0, 100)
 	canvas.defensiveThreshold:SetValueStep(5)
 	canvas.defensiveThreshold:SetObeyStepOnDrag(true)
-	-- Hide the template's built-in Low/High/Value labels; we draw them inline.
+	-- Hide the template's built-in Low/High/Value labels, we draw them inline.
 	if canvas.defensiveThreshold.Low   then canvas.defensiveThreshold.Low:SetText("0")   end
 	if canvas.defensiveThreshold.High  then canvas.defensiveThreshold.High:SetText("100") end
 

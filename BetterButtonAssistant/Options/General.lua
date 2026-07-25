@@ -53,7 +53,7 @@ function O.BuildGeneral(ui)
 
 	AddSectionHeader(visualLayout, "Icon & Glow", "The button's border, proc glow, and range/usability tinting of the icon.")
 	AddCheckbox(visualSubcat, "showBorder", "Show Border", true, "Toggle the Blizzard-style border around the button.", cbLayout)
-	AddCheckbox(visualSubcat, "glowEnabled", "Proc Glow", true, "Glow the suggestion when the recommended spell is procced (mirrors Blizzard's action-button glow).", cbNow)
+	AddCheckbox(visualSubcat, "glowEnabled", "Proc Glow", true, "Glow the suggestion when the recommended spell is procced.", cbNow)
 	AddDropdown(visualSubcat, "glowStyle", "Glow Style", "proc", function()
 		local c = Settings.CreateControlTextContainer()
 		c:Add("proc", "Proc (gold)")
@@ -106,7 +106,7 @@ function O.BuildGeneral(ui)
 	AddSectionHeader(keybindLayout, "Keybinds", "The bound key shown on the button, and its text size.")
 	AddCheckbox(keybindSubcat, "showKeybind", "Show Keybinds", true, "Show the keybind text on the button.", cbNow)
 	AddSlider(keybindSubcat, "keybindFontSize", "Keybind Font Size", 12, 6, 24, 1, "Adjust the size of the keybind text.", cbLayout, fmtPt)
-	AddCheckbox(keybindSubcat, "flashOnKeyPress", "Flash On Key Press", true, "Pulse the button when you press the key bound to the current suggestion — a quick 'yes, that one' confirmation. Works even with the keybind text hidden.", function()
+	AddCheckbox(keybindSubcat, "flashOnKeyPress", "Flash On Key Press", true, "Pulse the button when you press the key bound to the current suggestion, a quick 'yes, that one' confirmation. Works even with the keybind text hidden.", function()
 		if NS.UpdateKeyPressFlash then
 			NS.UpdateKeyPressFlash()
 		end

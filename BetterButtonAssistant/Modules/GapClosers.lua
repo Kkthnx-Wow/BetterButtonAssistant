@@ -5,11 +5,11 @@ local _, NS = ...
 -- ---------------------------------------------------------------------------
 -- One icon that surfaces the highest-priority movement spell while the target sits
 -- beyond melee. Reuses the shared companion icon/skin/glow. Melee detection rides on
--- the Range module (LibRangeCheck band); the curated per-spec list is the same kind of
+-- the Range module (LibRangeCheck band), the curated per-spec list is the same kind of
 -- spell list as the defensives. Secret-safe: readiness comes from the NeverSecret
 -- action-slot isActive, and out-of-range is only ever a POSITIVE false (nil/secret pass).
 
--- Midnight (12.0) secret-value detector; nil on pre-Midnight clients (no-op guard).
+-- Midnight (12.0) secret-value detector, nil on pre-Midnight clients (no-op guard).
 local issecretvalue = NS.issecretvalue
 
 -- Shared services (load earlier in the .toc).
@@ -34,10 +34,10 @@ local DEFENSIVE_DIM = 0.55
 
 -- Module state.
 local gapCloserFrames
-local gapCloserHideAfter = 0 -- hide-debounce deadline; smooths melee-boundary jitter
+local gapCloserHideAfter = 0 -- hide-debounce deadline, smooths melee-boundary jitter
 
 -- Cheap readiness probe (no swipe render): true = ready, false = on cooldown,
--- nil = unknown (off-bar / no data). Mirrors the interrupt/trinket resolution order.
+-- nil = unknown (off-bar or no data). Same resolution order as the interrupt.
 local function GapCloserReadiness(spellID)
 	local slot = ResolveActionSlot(spellID)
 	if slot and C_ActionBar_GetActionCooldown then
@@ -50,7 +50,7 @@ local function GapCloserReadiness(spellID)
 end
 
 -- True unless the spell is CONFIRMED out of its own range to the target (nil/secret
--- pass — a self-cast mover like Sprint has no target range and must not be filtered).
+-- pass, a self-cast mover like Sprint has no target range and must not be filtered).
 local function GapCloserInRange(spellID)
 	if not C_Spell_IsSpellInRange then
 		return true
@@ -65,7 +65,7 @@ end
 -- Don't double up: if Blizzard is already suggesting this mover on the main button,
 -- the gap-closer icon would just echo it. Compare the candidate (and its talent/proc
 -- display form) against the main suggestion, secret-safe via SpellIDChanged (false =
--- same). A secret current-suggestion never false-skips a plain candidate — SpellIDChanged
+-- same). A secret current-suggestion never false-skips a plain candidate, SpellIDChanged
 -- reports "changed" across a secret/plain boundary, so we keep it.
 local function GapCloserIsCurrentSuggestion(sid)
 	local cur = frame and frame.button and frame.button.spellID
@@ -82,7 +82,7 @@ local function GapCloserIsCurrentSuggestion(sid)
 	return false
 end
 
--- Pick the mover to show: first ready + in-range + known entry wins; if none are ready
+-- Pick the mover to show: first ready + in-range + known entry wins, if none are ready
 -- we still surface the first known + in-range one (dimmed later) so the player sees the
 -- gap closer is coming. Skips whatever the main button already shows. Returns a spellID
 -- from the list, or nil.
@@ -99,7 +99,7 @@ local function SelectGapCloserSpell()
 			if GapCloserReadiness(sid) ~= false then
 				return sid -- ready or unknown-readiness: good enough to suggest now
 			end
-			fallback = fallback or sid -- on cooldown; remember in case nothing's ready
+			fallback = fallback or sid -- on cooldown, remember in case nothing's ready
 		end
 	end
 	return fallback
@@ -226,7 +226,7 @@ function NS.UpdateGapClosers()
 	end
 end
 
--- Nothing to register — the gap closer rides the shared tick (no per-event trigger like
+-- Nothing to register, the gap closer rides the shared tick (no per-event trigger like
 -- the defensive UNIT_HEALTH). This exists so the toggle/load path can call the same
 -- Update*Registration shape as every other companion instead of special-casing it.
 function NS.UpdateGapCloserRegistration()

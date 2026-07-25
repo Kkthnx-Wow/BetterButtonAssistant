@@ -11,7 +11,7 @@ local _, NS = ...
 -- every companion so all icons in the addon are framed identically.
 -- ---------------------------------------------------------------------
 
--- Midnight (12.0) secret-value detector; nil on pre-Midnight clients (no-op guard).
+-- Midnight (12.0) secret-value detector, nil on pre-Midnight clients (no-op guard).
 local issecretvalue = NS.issecretvalue
 local GetTime = NS.GetTime
 
@@ -43,7 +43,7 @@ function NS.SkinButton(b)
 	if b.slot then
 		b.slot:Hide()
 	end
-	-- Masque applies its own icon mask (per its skin); remove ours so the two don't
+	-- Masque applies its own icon mask (per its skin), remove ours so the two don't
 	-- compound into a smaller intersection shape.
 	if b.iconMask then
 		b.icon:RemoveMaskTexture(b.iconMask)
@@ -105,7 +105,7 @@ function NS.LayoutIconFrameSkin(b, size, showBorder)
 	if b.cooldown and b.icon and not b.masqued then
 		-- Cooldown swipes are not normal textures we can safely mask. Blizzard keeps
 		-- the spiral inside the rounded icon by insetting it slightly from the icon
-		-- bounds; scale those exact 45px-button offsets with our button size.
+		-- bounds, scale those exact 45px-button offsets with our button size.
 		local insetLeft = size * COOLDOWN_INSET_LEFT_RATIO
 		local insetRight = size * COOLDOWN_INSET_RIGHT_RATIO
 		b.cooldown:ClearAllPoints()
@@ -144,14 +144,14 @@ function NS.ApplyIconMask(b)
 	-- Match Blizzard: full icon, shaped only by the mask (no texcoord trim).
 	b.icon:SetTexCoord(0, 1, 0, 1)
 	-- Mask APIs (CreateMaskTexture / atlas-on-mask / AddMaskTexture) vary across
-	-- client builds, and a thrown error here would abort the whole button setup —
+	-- client builds, and a thrown error here would abort the whole button setup,
 	-- which breaks layout/sizing and the settings callbacks. Top priority is to
 	-- never break, so guard the mask setup and fall back to the unmasked icon.
 	local mask
 	local ok = pcall(function()
 		mask = b:CreateMaskTexture()
 		mask:SetAtlas("UI-HUD-ActionBar-IconFrame-Mask")
-		-- Seed it onto the icon; LayoutIconFrameSkin re-sizes it to ~1.42x so the art
+		-- Seed it onto the icon, LayoutIconFrameSkin re-sizes it to ~1.42x so the art
 		-- fills out under the metal ring (no dark slot ring at the edges).
 		mask:SetAllPoints(b.icon)
 		b.icon:AddMaskTexture(mask)
@@ -417,14 +417,14 @@ function NS.IsSpellGlowing(spellID)
 end
 
 -- ---------------------------------------------------------------------------
--- Key-press flash — "yes, that one" feedback
+-- Key-press flash, "yes, that one" feedback
 -- ---------------------------------------------------------------------------
 -- When the pressed key matches the current suggestion's keybind, pop the flash on
 -- the main button. Matching reuses the SAME display string we already cache on the
 -- button (b._hotkeyText): take the canonical chord for the press (Blizzard's own
--- CreateKeyChordStringUsingMetaKeyState — identical modifier ordering to the binds
+-- CreateKeyChordStringUsingMetaKeyState, identical modifier ordering to the binds
 -- we stored), run it through our binding-substitution, and compare. No new keybind
--- DB, no secret values — pure input feedback, and it costs nothing until a key moves.
+-- DB, no secret values, pure input feedback, and it costs nothing until a key moves.
 local function StartMainFlash(b)
 	if not b or not b.flashAnim then
 		return
@@ -435,11 +435,11 @@ local function StartMainFlash(b)
 	b.flashAnim:Play()
 end
 
--- Mouse buttons 4/5 (side buttons) — OnKeyDown never fires for the mouse, so we poll
+-- Mouse buttons 4/5 (side buttons), OnKeyDown never fires for the mouse, so we poll
 -- these on a light throttle. Left/right/middle are excluded: they fire constantly and
 -- are almost never bound to a rotational spell. The ~50ms poll latency is invisible next
 -- to human reaction time. NOTE two different spellings: IsMouseButtonDown wants the API
--- name ("Button4"), while the keybind/chord token is uppercase ("BUTTON4") — mixing them
+-- name ("Button4"), while the keybind/chord token is uppercase ("BUTTON4"), mixing them
 -- up silently never matches (verified in Blizzard_SharedXML/BindingUtil.lua).
 local KEYPRESS_MOUSE_BUTTONS = {
 	{ api = "Button4", token = "BUTTON4" },
@@ -456,7 +456,7 @@ local function MatchKeyPressAndFlash(chord)
 	if not b or not b:IsVisible() then
 		return
 	end
-	-- Typing in chat/macro/search? The keys aren't casts — don't blink on a coincidental
+	-- Typing in chat/macro/search? The keys aren't casts, don't blink on a coincidental
 	-- match. GetCurrentKeyBoardFocus returns the focused edit box (Blizzard uses it the
 	-- same way in UIParent's ClearCurrentKeyboardFocus).
 	if NS.GetCurrentKeyBoardFocus and NS.GetCurrentKeyBoardFocus() then
@@ -472,14 +472,14 @@ local function MatchKeyPressAndFlash(chord)
 end
 
 -- Enable/disable the detector to match the flashOnKeyPress setting. Propagates keyboard
--- input so the game still receives every key — we only watch, never swallow.
+-- input so the game still receives every key, we only watch, never swallow.
 function NS.UpdateKeyPressFlash()
 	local on = NS.db and NS.db.flashOnKeyPress
 	if on and not keyPressFrame then
 		keyPressFrame = NS.CreateFrame("Frame", nil, NS.UIParent)
 		keyPressFrame:SetPropagateKeyboardInput(true)
 		keyPressFrame:SetScript("OnKeyDown", function(_, key)
-			-- Bare modifier presses can't match a bind; skip them cheaply.
+			-- Bare modifier presses can't match a bind, skip them cheaply.
 			if key == "LSHIFT" or key == "RSHIFT" or key == "LCTRL" or key == "RCTRL" or key == "LALT" or key == "RALT" then
 				return
 			end
@@ -608,14 +608,14 @@ function NS.BuildCompanionIcon(parent, size)
 end
 
 -- ---------------------------------------------------------------------
--- Range / usability / pooling tint (tullaRange behavior)
+-- Range, usability, and pooling tint
 -- ---------------------------------------------------------------------
 
 local UnitPower = NS.UnitPower
 local UnitPowerMax = NS.UnitPowerMax
 local C_Spell_GetSpellPowerCost = NS.C_Spell_GetSpellPowerCost
 
--- Maps the tullaRange-style state string to the configurable color in the DB.
+-- Maps the state string to the configurable color in the DB.
 local STATE_COLOR_KEY = {
 	normal = "colorNormal",
 	oor = "colorOOR",
@@ -629,7 +629,7 @@ local STATE_COLOR_KEY = {
 local POOL_EXCLUDED_POWER = (Enum and Enum.PowerType and Enum.PowerType.Mana) or 0
 
 -- Returns the numeric power type a spell pools on (its main spendable resource),
--- or false when it spends nothing poolable. Memoized per spell ID; the cache is
+-- or false when it spends nothing poolable. Memoized per spell ID, the cache is
 -- wiped alongside the other spell caches on bar/spec/form changes.
 local function GetPooledPowerType(spellID)
 	if issecretvalue and issecretvalue(spellID) then
@@ -649,7 +649,7 @@ local function GetPooledPowerType(spellID)
 				local entry = costs[i]
 				local ptype = entry and entry.type
 				local cost = entry and entry.cost
-				-- Midnight: power cost fields can be secret in combat — never compare.
+				-- Midnight: power cost fields can be secret in combat, never compare.
 				if ptype and not (issecretvalue and issecretvalue(ptype))
 					and ptype >= 0 and ptype ~= POOL_EXCLUDED_POWER
 					and cost and not (issecretvalue and issecretvalue(cost)) and cost > 0 then
@@ -689,7 +689,7 @@ local function ShouldShowPoolingTint(spellID)
 	return pct < (NS.db.resourcePoolThreshold or 40)
 end
 
--- Colors the suggestion icon/keybind by range & usability (tullaRange behavior).
+-- Colors the suggestion icon and keybind by range and usability.
 function NS.ApplyActionState(b, spellID)
 	-- Coloring disabled: still honor pooling tint if it's on, otherwise reset.
 	if not NS.db.rangeColoring then
@@ -727,7 +727,7 @@ function NS.ApplyActionState(b, spellID)
 	if color then
 		b.icon:SetVertexColor(color[1], color[2], color[3])
 	end
-	-- Desaturate for out-of-range / out-of-power, matching tullaRange defaults.
+	-- Desaturate for out of range or out of power.
 	b.icon:SetDesaturated(state == "oor" or state == "oom")
 
 	if b.hotkey then
@@ -765,7 +765,7 @@ function NS.CreateSuggestionButton(parent)
 	-- a few levels up, so the border always draws above the cooldown swipe instead of
 	-- sinking behind it). Shared with the companion icons via BuildIconFrameSkin so
 	-- every icon in the addon is framed identically. Built after the cooldown so the
-	-- overlay's frame level lands above the swipe; sized in LayoutIconFrameSkin.
+	-- overlay's frame level lands above the swipe, sized in LayoutIconFrameSkin.
 	NS.BuildIconFrameSkin(b)
 
 	-- Round the icon corners with Blizzard's own mask so it matches the frame's
@@ -782,7 +782,7 @@ function NS.CreateSuggestionButton(parent)
 
 	-- Key-press flash: a quick additive shimmer over the icon when the player presses
 	-- the key that matches the current suggestion. Lives on `b` (not frameOverlay) so it
-	-- draws UNDER the metal border ring; masked to the icon so it keeps the rounded
+	-- draws UNDER the metal border ring, masked to the icon so it keeps the rounded
 	-- corners instead of flashing a hard square over the frame.
 	b.flash = b:CreateTexture(nil, "OVERLAY", nil, 7)
 	b.flash:SetAllPoints(b.icon)
@@ -795,7 +795,7 @@ function NS.CreateSuggestionButton(parent)
 		end)
 	end
 	do
-		-- Snap up, fade down — feels like a press "pop" rather than a slow glow.
+		-- Snap up, fade down, feels like a press "pop" rather than a slow glow.
 		local ag = b.flash:CreateAnimationGroup()
 		local up = ag:CreateAnimation("Alpha")
 		up:SetFromAlpha(0)

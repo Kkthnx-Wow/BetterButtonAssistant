@@ -3,7 +3,7 @@ local _, NS = ...
 -- ---------------------------------------------------------------------
 -- Options: shared widgets
 --
--- First options file to load; creates the NS.Options table the other
+-- First options file to load, creates the NS.Options table the other
 -- options files attach to. Hand-built controls for the Advanced canvas:
 -- edit boxes, spell inputs with cursor drag-and-drop, and the reusable
 -- spell/item list editor (used for range list, defensives, gap closers,
@@ -20,7 +20,7 @@ local function CreateSettingsEditBox(parent, width, height, numeric)
 	local box = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
 	box:SetAutoFocus(false)
 	box:SetSize(width or 120, height or 24)
-	-- Numeric for single-ID inputs; free text for comma-separated lists.
+	-- Numeric for single-ID inputs, free text for comma-separated lists.
 	box:SetNumeric(numeric ~= false)
 	box:SetTextInsets(6, 6, 0, 0)
 	box:SetScript("OnEscapePressed", function(self)
@@ -282,7 +282,7 @@ local function CreateSpellListEditor(parent, width, specField, invalidateFn, emp
 	validateFn = validateFn or NS.ValidateSpellID
 
 	local editor = CreateFrame("Frame", nil, parent)
-	-- Start compact; SetSpellList auto-resizes to fit content.
+	-- Start compact, SetSpellList auto-resizes to fit content.
 	editor:SetSize(width or 540, 35)
 	editor.rows = {}
 

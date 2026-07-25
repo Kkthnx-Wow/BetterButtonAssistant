@@ -1,7 +1,7 @@
 local _, NS = ...
 
 -- ---------------------------------------------------------------------
--- Range module — approximate distance band to the target.
+-- Range module, approximate distance band to the target.
 --
 -- Prefers LibRangeCheck-3.0/2.0 when ANY loaded addon provides it (it's embedded in
 -- many popular addons): the lib mixes interaction-, item-, and class-spell-based
@@ -10,16 +10,16 @@ local _, NS = ...
 -- When the lib isn't present we fall back to our own implementation: a yard ->
 -- item-list table where each item's C_Item.IsItemInRange flips true at <= that
 -- yardage. Binary-searching the sorted list finds the smallest range that returns
--- true (the upper bound); the bracket just below it is the lower bound, giving a
+-- true (the upper bound), the bracket just below it is the lower bound, giving a
 -- min/max band independent of the player's class/spells.
 --
 -- Optimization notes (per the project rules):
 --   * Item data isn't always cached at login, so we pick the first ready item per
 --     range and retry the rest on a C_Timer.After loop (no OnUpdate polling) with
 --     an attempt cap, rebuilding the sorted list as more items resolve.
---   * GetTargetRange is the only hot-path entry; it does a log2(n) binary search
+--   * GetTargetRange is the only hot-path entry, it does a log2(n) binary search
 --     over a tiny presorted array and bails out when the unit isn't attackable.
--- IsItemInRange: SecretArguments only in Resources 12.0.7 — return is plain.
+-- IsItemInRange: SecretArguments only in Resources 12.0.7, return is plain.
 -- ---------------------------------------------------------------------
 
 local Range = {}
@@ -52,7 +52,7 @@ local function GetLibRangeCheck()
 end
 
 -- yards -> candidate item IDs (multiple per range = fallbacks if one isn't cached).
--- These are public, long-standing "harm" item ranges; the same well-known IDs any
+-- These are public, long-standing "harm" item ranges, the same well-known IDs any
 -- range checker uses. Curated to the brackets that matter for melee (5) through
 -- ranged/caster play (30-40) and a few long ones for utility.
 Range.HARM_ITEMS = {
@@ -73,7 +73,7 @@ Range.HARM_ITEMS = {
 	[100] = { 33119, 44212, 41058 },
 }
 
--- { {range=, itemID=}, ... } ascending by range; rebuilt as items finish caching.
+-- { {range=, itemID=}, ... } ascending by range, rebuilt as items finish caching.
 Range._sorted = nil
 Range._totalRanges = nil
 Range._initDone = false
@@ -135,7 +135,7 @@ local function RetryTick()
 
 	local cached = Rebuild()
 	if cached >= CountRanges() then
-		return -- fully cached; stop retrying
+		return -- fully cached, stop retrying
 	end
 	if retryAttempts < MAX_RETRIES then
 		ScheduleRetry()
@@ -186,7 +186,7 @@ function Range.GetRange(unit)
 	while lo <= hi do
 		local mid = math_floor((lo + hi) / 2)
 		local inRange = C_Item_IsItemInRange(list[mid].itemID, unit)
-		-- IsItemInRange: SecretArguments only — return is plain (Resources 12.0.7).
+		-- IsItemInRange: SecretArguments only, return is plain (Resources 12.0.7).
 		if inRange then
 			bestIdx = mid
 			hi = mid - 1

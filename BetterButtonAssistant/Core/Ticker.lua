@@ -4,7 +4,7 @@ local _, NS = ...
 -- Update driver
 --
 -- One C_Timer.NewTicker polling loop for the whole addon (rate from the
--- Performance settings; faster in combat), plus two coalescers:
+-- Performance settings, faster in combat), plus two coalescers:
 --   NS.Ticker.RequestUpdate()          -> full NS.UpdateNow() next frame
 --   NS.Ticker.ScheduleCooldownRefresh() -> NS.UpdateCooldownsOnly() next timer tick
 -- Event handlers call these instead of updating inline so a burst of events
@@ -57,7 +57,7 @@ function Ticker.Start()
 end
 
 -- One-shot OnUpdate frame: several events can request an update in the same
--- frame; the actual NS.UpdateNow runs once on the next frame draw.
+-- frame, the actual NS.UpdateNow runs once on the next frame draw.
 local updateDriver = NS.CreateFrame("Frame")
 local pendingUpdate = false
 updateDriver:Hide()

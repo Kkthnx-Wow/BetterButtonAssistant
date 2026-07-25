@@ -1,14 +1,14 @@
 local _, NS = ...
 
 -- ---------------------------------------------------------------------
--- Queue bar — the primary display
+-- Queue bar, the primary display
 --
 -- Icon 1 IS the classic main suggestion button (full feature set: Masque,
 -- proc glow with hysteresis, keybind text, cooldown swipe + numbers, cast/
 -- empower progress, range/pooling tint, key-press flash). Icons 2+ are the
 -- rotation lookahead from Engines/Queue.lua, grown out of the main button
 -- in a straight line per queueGrowth (RIGHT/LEFT/UP/DOWN). queueLength is
--- the TOTAL icon count including the main button — 1 = the classic
+-- the TOTAL icon count including the main button, 1 = the classic
 -- single-button look.
 --
 -- Trail icon decorations are individually toggleable and always routed
@@ -16,7 +16,7 @@ local _, NS = ...
 -- no cooldown arithmetic).
 -- ---------------------------------------------------------------------
 
--- Midnight (12.0) secret-value detector; nil on pre-Midnight clients (no-op guard).
+-- Midnight (12.0) secret-value detector, nil on pre-Midnight clients (no-op guard).
 local issecretvalue = NS.issecretvalue
 local IS_DURATION_COOLDOWNS = NS.IS_DURATION_COOLDOWNS
 local C_ActionBar_GetActionCooldown = NS.C_ActionBar_GetActionCooldown
@@ -93,7 +93,7 @@ function NS.UpdateLayout()
 	b:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
 
 	-- Blizzard's modern IconFrame is 46x45 around a 45px button (see
-	-- LayoutIconFrameSkin); applying that ratio keeps the metal lip hugging the icon
+	-- LayoutIconFrameSkin), applying that ratio keeps the metal lip hugging the icon
 	-- at every button size instead of flaring out.
 	LayoutIconFrameSkin(b, size, NS.db.showBorder)
 	if b._glowActive then
@@ -114,7 +114,7 @@ function NS.UpdateLayout()
 
 	-- Scale. trueScale snaps the button to whole physical pixels (768 / physical
 	-- screen height / UIParent scale) so the icon art never lands on a half-pixel
-	-- and blurs; the user scale then multiplies on top of that pixel-perfect base.
+	-- and blurs, the user scale then multiplies on top of that pixel-perfect base.
 	local userScale = NS.db.scale or 1.0
 	if NS.db.trueScale and NS.GetPhysicalScreenSize then
 		local _, physH = NS.GetPhysicalScreenSize()
@@ -335,7 +335,7 @@ local function UpdateButton(b, spellID)
 	end
 
 	-- Keep the cached hotkey text around whenever it's needed for DISPLAY (showKeybind)
-	-- OR for the key-press flash matcher — otherwise the flash has nothing to compare a
+	-- OR for the key-press flash matcher, otherwise the flash has nothing to compare a
 	-- press against when the visible keybind is turned off.
 	if NS.db.showKeybind or NS.db.flashOnKeyPress then
 		-- Refetch when the spell changes or cache was cleared (e.g. showKeybind toggled off).
@@ -363,7 +363,7 @@ local function UpdateButton(b, spellID)
 		-- off-and-back (which would replay the bright intro). See SetGlowShownStable.
 		SetGlowShownStable(b, IsSpellGlowing(spellID), GetTime())
 	else
-		-- Setting turned off or button faded out: an intentional, immediate change —
+		-- Setting turned off or button faded out: an intentional, immediate change,
 		-- no proc-handoff smoothing, and clear any in-flight settle hold.
 		b._glowOffPendingAt = nil
 		SetGlowShown(b, false)
@@ -471,10 +471,10 @@ local function UpdateQueueIcon(f, spellID)
 	end
 
 	-- Proc glow on upcoming procs (pixel-cheap: the same LCG stack, no hysteresis
-	-- needed — the glow set is event-driven and stable).
+	-- needed, the glow set is event-driven and stable).
 	SetGlowShown(f, (NS.db.queueProcGlow2Plus and IsSpellGlowing(spellID)) or false)
 
-	-- Dim only when CD is confirmed active; unknown (nil) stays full alpha.
+	-- Dim only when CD is confirmed active, unknown (nil) stays full alpha.
 	f:SetAlpha(onCd and 0.65 or 1)
 	if NS.db.companionCooldownNumbers then
 		ApplyCooldownFontSize(f.cooldown, f:GetWidth() or (NS.db.queueIconSize or 34), false)
@@ -600,7 +600,7 @@ function NS.RenderQueue(spells)
 end
 
 -- Lightweight cooldown-only refresh (SPELL_UPDATE_COOLDOWN / ACTIONBAR_UPDATE_COOLDOWN).
--- Skips spell collection, layout, range readout, and glow logic — only updates swipes.
+-- Skips spell collection, layout, range readout, and glow logic, only updates swipes.
 function NS.UpdateCooldownsOnly()
 	local f = NS.frame
 	if not f or not f:IsVisible() then

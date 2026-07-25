@@ -5,17 +5,17 @@ local _, NS = ...
 --
 -- Composes the full display queue each tick:
 --   position 1  = C_AssistedCombat.GetNextCastSpell (live priority, 3-tier
---                 fallback + per-spec moving override — the proven 1.1.0 path)
+--                 fallback + per-spec moving override, the proven 1.1.0 path)
 --   positions 2+ = C_AssistedCombat.GetRotationSpells re-ordered locally:
 --                 spells with an active proc glow float to the front (the
 --                 glow set is event-driven via SPELL_ACTIVATION_OVERLAY_*,
---                 so ordering is stable between events); everything else
+--                 so ordering is stable between events), everything else
 --                 keeps Blizzard's rotation order. The current pick (and
 --                 its display variant) is skipped so it never appears twice.
 --
 -- NOTE (deliberate): there is no "sink on-cooldown spells to the back"
 -- pass. On Midnight, cooldown *remaining* is secret, so the only readable
--- signal is the slot's boolean isActive — which is also true during every
+-- signal is the slot's boolean isActive, which is also true during every
 -- GCD, and sorting on it would shuffle the whole tail once per global.
 -- On-cooldown state is conveyed visually instead (the queue bar dims
 -- confirmed-on-CD icons).
@@ -30,7 +30,7 @@ local _, NS = ...
 
 local C_Spell_GetSpellInfo = NS.C_Spell_GetSpellInfo
 local GetTime = NS.GetTime
--- Midnight (12.0) secret-value detector; nil on pre-Midnight clients (no-op guard).
+-- Midnight (12.0) secret-value detector, nil on pre-Midnight clients (no-op guard).
 local issecretvalue = NS.issecretvalue
 
 local Queue = {}
@@ -108,7 +108,7 @@ end
 
 local RETAIN_SECONDS = 0.5
 
--- Reused scratch tables — the composer runs ~8x/sec, so no per-tick garbage.
+-- Reused scratch tables, the composer runs ~8x/sec, so no per-tick garbage.
 local composed = {}
 local procBucket = {}
 local normalBucket = {}
@@ -137,8 +137,8 @@ local function CopyInto(dst, src)
 end
 
 -- Composes (and memoizes into a reused table) the display queue, maxLen spells
--- total including the primary. Returns the composed array; do not retain it
--- across ticks — it is reused.
+-- total including the primary. Returns the composed array, do not retain it
+-- across ticks, it is reused.
 function Queue.Compose(maxLen)
 	maxLen = maxLen or 1
 	NS.wipe(composed)
@@ -165,7 +165,7 @@ function Queue.Compose(maxLen)
 			for i = 1, #rotation do
 				local sid = rotation[i]
 				if NS.AcceptSpellID(sid) and not MatchesPrimary(sid, primary, displayPrimary) then
-					-- Secret IDs can't be looked up in the glow set; they keep rotation order.
+					-- Secret IDs can't be looked up in the glow set, they keep rotation order.
 					if not (issecretvalue and issecretvalue(sid)) and NS.IsSpellGlowing and NS.IsSpellGlowing(sid) then
 						procBucket[#procBucket + 1] = sid
 					else

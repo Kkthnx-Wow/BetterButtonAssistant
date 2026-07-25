@@ -59,7 +59,7 @@ function O.BuildCompanions(ui)
 		c:Add("focus", "Focus")
 		c:Add("auto", "Auto (Focus or Target)")
 		return c:GetData()
-	end, "Which unit the interrupt indicator watches. 'Auto' follows whichever of your focus or target is currently casting (focus first) — ideal for Mythic+ focus-kicking.", function()
+	end, "Which unit the interrupt indicator watches. 'Auto' follows whichever of your focus or target is currently casting (focus first), ideal for Mythic+ focus-kicking.", function()
 		if NS.UpdateInterruptRegistration then
 			NS.UpdateInterruptRegistration()
 		end
@@ -87,7 +87,7 @@ function O.BuildCompanions(ui)
 		if NS.LayoutCompanions then NS.LayoutCompanions() end
 	end)
 
-	AddSectionHeader(companionLayout, "Nameplate Counter", "A count above the button of how many attackable enemies have a nameplate up — a quick read on how many things are on you for AoE decisions.")
+	AddSectionHeader(companionLayout, "Nameplate Counter", "A count above the button of how many attackable enemies have a nameplate up, a quick read on how many things are on you for AoE decisions.")
 	AddCheckbox(companionSubcat, "nameplateCounterEnabled", "Nameplate Enemy Counter", false, "Show a count above the button of how many attackable enemies have a nameplate up (handy for AoE decisions).", function()
 		if NS.UpdateNameplateRegistration then
 			NS.UpdateNameplateRegistration()
@@ -105,7 +105,7 @@ function O.BuildCompanions(ui)
 	end, fmtNum)
 
 	AddSectionHeader(companionLayout, "Target Range Readout", "An estimated distance (yards) to your target below the button, colored by whether the suggested spell is in range. Works with zero setup; optionally override the coloring per spec via the Advanced Spell Range List.")
-	AddCheckbox(companionSubcat, "rangeReadoutEnabled", "Target Range Readout", false, "Show an estimated distance (yards) to your target below the button. It's colored green/red by whether the suggested spell is in range — no setup needed. (Optionally override this per spec with a Spell Range List in Advanced.)", function()
+	AddCheckbox(companionSubcat, "rangeReadoutEnabled", "Target Range Readout", false, "Show an estimated distance (yards) to your target below the button. It's colored green/red by whether the suggested spell is in range, no setup needed. (Optionally override this per spec with a Spell Range List in Advanced.)", function()
 		if NS.UpdateRangeReadout then
 			NS.UpdateRangeReadout()
 		end
@@ -163,7 +163,7 @@ function O.BuildCompanions(ui)
 		if NS.LayoutCompanions then NS.LayoutCompanions() end
 	end)
 
-	AddSectionHeader(companionLayout, "Gap Closer", "A single icon that surfaces your best movement spell (configured per spec in Advanced) whenever the target sits beyond melee range — a nudge to close the distance.")
+	AddSectionHeader(companionLayout, "Gap Closer", "A single icon that surfaces your best movement spell (configured per spec in Advanced) whenever the target sits beyond melee range, a nudge to close the distance.")
 	AddCheckbox(companionSubcat, "gapCloserEnabled", "Gap Closer", false, "Show a gap-closer icon while the target is past melee range. Add your movement spells per spec in Advanced → Gap Closer.", function()
 		if NS.UpdateGapCloserRegistration then
 			NS.UpdateGapCloserRegistration()

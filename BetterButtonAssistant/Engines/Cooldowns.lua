@@ -8,11 +8,11 @@ local _, NS = ...
 -- for companion icons, and the countdown-text font stack.
 -- ---------------------------------------------------------------------
 
--- Midnight (12.0) secret-value detector; nil on pre-Midnight clients (no-op guard).
+-- Midnight (12.0) secret-value detector, nil on pre-Midnight clients (no-op guard).
 local issecretvalue = NS.issecretvalue
 
 -- Midnight build 66562+ secret-safe cooldown APIs (cached for the per-tick path).
--- These are nil on older clients; the cooldown code falls back to SetCooldown there.
+-- These are nil on older clients, the cooldown code falls back to SetCooldown there.
 local C_ActionBar_GetActionCooldown = NS.C_ActionBar_GetActionCooldown
 local C_ActionBar_GetActionCooldownDuration = NS.C_ActionBar_GetActionCooldownDuration
 local C_Spell_GetSpellCooldownDuration = NS.C_Spell_GetSpellCooldownDuration
@@ -93,7 +93,7 @@ function NS.GetSpellCooldownForDisplay(spellID)
 	end
 
 	-- Midnight can return secret C_Spell cooldown values from assisted-combat
-	-- spell IDs; passing those to Cooldown:SetCooldown taints and errors.
+	-- spell IDs, passing those to Cooldown:SetCooldown taints and errors.
 	if NS.IS_MIDNIGHT or not NS.C_Spell_GetSpellCooldown then
 		return
 	end
@@ -108,7 +108,7 @@ end
 -- Countdown text (fonts + scaling)
 -- ---------------------------------------------------------------------
 
--- Blizzard ~45px action buttons use ~15pt companion digits; the main suggestion
+-- Blizzard ~45px action buttons use ~15pt companion digits, the main suggestion
 -- button gets a larger ratio so countdown text stays readable on big icons.
 local COOLDOWN_REF_ICON = 45
 local COOLDOWN_COMP_FONT = 15
@@ -122,7 +122,7 @@ local function CooldownFontSizeForIcon(iconSize, isMain)
 	return math.max(8, math.min(COOLDOWN_FONT_MAX, math_floor(ref * iconSize / COOLDOWN_REF_ICON + 0.5)))
 end
 
--- Platynator scales countdown text with SetTextScale on top of a base font object.
+-- Scale the countdown text with SetTextScale on top of a base font object.
 local function CooldownTextScaleForIcon(iconSize, isMain)
 	iconSize = iconSize or 40
 	local scale = iconSize / COOLDOWN_REF_ICON
@@ -153,7 +153,7 @@ local function GetCooldownFontName(fontSize)
 end
 
 -- Midnight cooldown digits may live on GetRegions(), not GetCountdownFontString().
--- Platynator caches Cooldown.Text = Cooldown:GetRegions() at frame build time.
+-- Cache Cooldown.Text = Cooldown:GetRegions() at frame build time.
 local function ResolveCooldownText(cooldown)
 	if not cooldown then
 		return nil
@@ -277,7 +277,7 @@ function NS.RefreshCompanionCooldownFont(frame)
 	RefreshCooldownFontForFrame(frame, false)
 end
 
--- Blizzard's CooldownFrameTemplate ships a fixed small countdown font; scale it with
+-- Blizzard's CooldownFrameTemplate ships a fixed small countdown font, scale it with
 -- the icon so large buttons don't show tiny "12.3" text lost in the swipe.
 function NS.ApplyCooldownFontSize(cooldown, size, isMain)
 	NS.ApplyCooldownTextAppearance(cooldown, size, { isMain = isMain })
@@ -321,7 +321,7 @@ function NS.RenderCooldownReadiness(cd, spellID)
 	end
 
 	-- Spell-based path (Midnight): GetSpellCooldownDuration has MayReturnNothing=true:
-	-- nil = spell is NOT on cooldown (ready); non-nil DurationObject = on cooldown.
+	-- nil = spell is NOT on cooldown (ready), non-nil DurationObject = on cooldown.
 	-- This lets us return confirmed true/false readiness from the off-bar path instead
 	-- of the previous nil-always fallback that caused false-positive interrupt glows
 	-- when the spell was clearly on CD (swipe showed) but readiness was reported unknown.

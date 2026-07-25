@@ -4,8 +4,8 @@ local _, NS = ...
 -- Event dispatch
 --
 -- One hidden frame owns every game-event registration for the addon. Files
--- contribute handlers with NS.Events.Register({ EVENT = fn, ... }); several
--- modules may register for the same event — handlers run in registration
+-- contribute handlers with NS.Events.Register({ EVENT = fn, ... }), several
+-- modules may register for the same event, handlers run in registration
 -- (load) order. Actual RegisterEvent/RegisterUnitEvent calls stay with the
 -- feature that needs them, via NS.addonFrame, exactly as before the split.
 -- ---------------------------------------------------------------------

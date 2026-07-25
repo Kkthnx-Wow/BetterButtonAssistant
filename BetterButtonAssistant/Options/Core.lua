@@ -14,7 +14,7 @@ local O = NS.Options
 local math_floor = NS.math_floor
 
 -- Shared setting callbacks: the handful of refresh routines every control
--- re-runs on change; defined once so the registrations don't each carry an
+-- re-runs on change, defined once so the registrations don't each carry an
 -- identical closure. Guarded because some NS.* update functions load later.
 local function cbNow()
 	if NS.UpdateNow then

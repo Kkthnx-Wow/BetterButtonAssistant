@@ -48,7 +48,7 @@ frame:SetScript("OnDragStop", function(self)
 	-- point against UIParent. GetPoint() after StartMoving can hand back a relativePoint
 	-- and relativeTo that don't round-trip when fed straight back into SetPoint, so the
 	-- old 5-arg save/restore drifted or didn't stick. This point-to-same-point-on-
-	-- UIParent form always round-trips. (Mirrors JustAC's SavePosition.)
+	-- UIParent form always round-trips.
 	local point, _, _, x, y = self:GetPoint()
 	if point then
 		NS.db.framePoint = point
@@ -103,7 +103,7 @@ frame:SetScript("OnLeave", function()
 end)
 
 -- Enables/disables mouse on the frame. Unlocked => mouse on (needed to drag).
--- Locked => mouse only if the tooltip is wanted; otherwise the frame is fully
+-- Locked => mouse only if the tooltip is wanted, otherwise the frame is fully
 -- click-through so it never eats clicks meant for whatever sits behind it.
 function NS.UpdateMouseState()
 	local f = NS.frame

@@ -3,11 +3,11 @@ local _, NS = ...
 -- ---------------------------------------------------------------------
 -- Personal defensives
 --
--- Per-spec spell list (Advanced) with optional health threshold; each icon
+-- Per-spec spell list (Advanced) with optional health threshold, each icon
 -- glows when ready, usable, and the health gate passes.
 -- ---------------------------------------------------------------------
 
--- Midnight (12.0) secret-value detector; nil on pre-Midnight clients (no-op guard).
+-- Midnight (12.0) secret-value detector, nil on pre-Midnight clients (no-op guard).
 local issecretvalue = NS.issecretvalue
 
 -- Shared services (load earlier in the .toc).
@@ -33,8 +33,8 @@ local DEFENSIVE_DIM = 0.55
 local defensiveFrames
 
 -- =====================================================================
--- Personal defensives — per-spec spell list (Advanced) with optional health
--- threshold; glow when ready, usable, and the health gate passes.
+-- Personal defensives, per-spec spell list (Advanced) with optional health
+-- threshold, glow when ready, usable, and the health gate passes.
 -- =====================================================================
 local function UpdateDefensiveIcon(f, spellID)
 	if not spellID then
