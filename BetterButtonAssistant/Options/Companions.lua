@@ -128,6 +128,10 @@ function O.BuildCompanions(ui)
 			NS.LayoutCompanions()
 		end
 	end)
+	AddSlider(companionSubcat, "defensiveMax", "Max Defensives", 2, 1, 4, 1, "How many defensive icons to show at once. Limited by how many defensives are in your list for this spec.", function()
+		if NS.UpdateDefensives then NS.UpdateDefensives() end
+		if NS.LayoutCompanions then NS.LayoutCompanions() end
+	end, fmtNum)
 	AddCheckbox(companionSubcat, "defensiveGlow", "Defensives: Ready Glow", true, "Proc-style glow when a defensive is off cooldown, usable, and the health gate passes.", function()
 		if NS.UpdateDefensives then
 			NS.UpdateDefensives()

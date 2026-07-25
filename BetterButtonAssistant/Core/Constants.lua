@@ -371,6 +371,7 @@ NS.defaults = {
 	-- Personal defensives: per-spec spell list (Advanced) shown as icons on the left.
 	-- Glow when ready + health gate passes (secret health in combat = fail open).
 	defensivesEnabled = false,
+	defensiveMax = 2, -- how many defensive icons to show at once (up to MAX_DEFENSIVE_SLOTS)
 	defensiveSize = 32,
 	defensiveSpacing = 4,
 	defensiveGlow = true,

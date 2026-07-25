@@ -153,7 +153,11 @@ function NS.UpdateDefensives()
 
 	local frames = EnsureDefensiveFrames()
 	local maxSlots = NS.MAX_DEFENSIVE_SLOTS or 4
+	local userMax = NS.db.defensiveMax or maxSlots
 	local maxShow = #list
+	if maxShow > userMax then
+		maxShow = userMax
+	end
 	if maxShow > maxSlots then
 		maxShow = maxSlots
 	end

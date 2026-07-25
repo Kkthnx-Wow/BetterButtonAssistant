@@ -58,7 +58,7 @@ local AllocateSide = NS.Companions.AllocateSide
 local queueFrames
 
 -- Hard ceiling on trail icons (queueLength - 1). Matches the settings slider max.
-local MAX_QUEUE_TRAIL = 7
+local MAX_QUEUE_TRAIL = 3
 
 -- queueGrowth -> which Companions side the trail consumes.
 local GROWTH_SIDE = { RIGHT = "right", LEFT = "left", UP = "above", DOWN = "below" }

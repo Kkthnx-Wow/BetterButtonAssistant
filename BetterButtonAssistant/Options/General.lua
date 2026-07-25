@@ -120,7 +120,7 @@ function O.BuildGeneral(ui)
 			NS.UpdateNow()
 		end
 	end
-	AddSlider(rotationSubcat, "queueLength", "Queue Length", 4, 1, 8, 1, "Total icons in the queue, including the main button. 1 = the classic single-button look; higher values preview the upcoming rotation (procs float to the front).", cbQueue, fmtNum)
+	AddSlider(rotationSubcat, "queueLength", "Queue Length", 4, 1, 4, 1, "Total icons in the queue, including the main button. 1 = the classic single-button look; higher values preview the upcoming rotation (procs float to the front).", cbQueue, fmtNum)
 	AddSlider(rotationSubcat, "queueIconSize", "Queue Icon Size", 34, 16, 60, 2, "Size of each upcoming-spell icon (the main button keeps its own Button Size).", cbQueue, fmtPx)
 	AddSlider(rotationSubcat, "queueSpacing", "Queue Icon Spacing", 4, 0, 20, 1, "Gap between queue icons.", cbQueue, fmtPx)
 	AddDropdown(rotationSubcat, "queueGrowth", "Queue Position", "DOWN", function()
