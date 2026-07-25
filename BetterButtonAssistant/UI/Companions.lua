@@ -252,7 +252,6 @@ local LAYOUT_PASSES = {
 	"LayoutInterrupt",
 	"LayoutNameplateCounter",
 	"LayoutRangeReadout",
-	"TrinketLayoutPass",
 	"QueueLayoutPass",
 	"DefensiveLayoutPass",
 	"GapCloserLayoutPass",

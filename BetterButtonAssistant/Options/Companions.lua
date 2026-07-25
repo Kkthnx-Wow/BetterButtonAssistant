@@ -4,7 +4,7 @@ local _, NS = ...
 -- Options: Companions page
 --
 -- One page, split into labelled sections (Interrupt / Nameplate Counter /
--- Target Range / Defensives / Trinkets / Gap Closer) so each companion's
+-- Target Range / Defensives / Gap Closer) so each companion's
 -- controls read as their own group.
 -- ---------------------------------------------------------------------
 
@@ -19,11 +19,11 @@ function O.BuildCompanions(ui)
 
 	-- ---- Companions (extra widgets around the button) ----
 	-- One page, split into labelled sections (Interrupt / Nameplate Counter / Target
-	-- Range / Trinkets) so each companion's controls read as their own group.
+	-- Range / Defensives / Gap Closer) so each companion's controls read as their own group.
 	local companionSubcat, companionLayout = Settings.RegisterVerticalLayoutSubcategory(category, "Companions")
 
 	AddSectionHeader(companionLayout, "Shared Display", "Display options shared by the small companion icons around the main suggestion.")
-	AddCheckbox(companionSubcat, "companionCooldownNumbers", "Companion Cooldown Numbers", false, "Show Blizzard cooldown countdown numbers on companion cooldown swipes (interrupt, defensives, trinkets, and rotation queue). Off by default to keep the icons clean.", function()
+	AddCheckbox(companionSubcat, "companionCooldownNumbers", "Companion Cooldown Numbers", false, "Show Blizzard cooldown countdown numbers on companion cooldown swipes (interrupt, defensives, and the rotation queue). Off by default to keep the icons clean.", function()
 		if NS.LayoutCompanions then
 			NS.LayoutCompanions()
 		end
@@ -159,41 +159,7 @@ function O.BuildCompanions(ui)
 		end
 	end, fmtPx)
 	AddDropdown(companionSubcat, "defensivePosition", "Defensive Position", "left", positionOptions,
-		"Which side of the main button defensive icons appear on. When set to the same side as Trinkets, both groups stack together (defensives below trinkets).", function()
-		if NS.LayoutCompanions then NS.LayoutCompanions() end
-	end)
-
-	AddSectionHeader(companionLayout, "Trinkets", "Your equipped trinkets with a cooldown swipe and a brief glow when one comes off cooldown. Optionally filter to on-use trinkets only and restrict to combat.")
-	AddCheckbox(companionSubcat, "trinketEnabled", "Trinket Tracker", false, "Show your equipped trinkets with a cooldown swipe and a brief glow when one comes off cooldown.", function()
-		if NS.UpdateTrinketRegistration then
-			NS.UpdateTrinketRegistration()
-		end
-		if NS.LayoutCompanions then
-			NS.LayoutCompanions()
-		end
-	end)
-	AddCheckbox(companionSubcat, "trinketOnUseOnly", "Trinkets: On-Use Only", true, "Only show trinkets that have an on-use effect (hide passive/stat trinkets).", function()
-		if NS.UpdateTrinkets then
-			NS.UpdateTrinkets()
-		end
-	end)
-	AddCheckbox(companionSubcat, "trinketCombatOnly", "Trinkets: Combat Only", false, "Only show the trinkets while you're in combat.", function()
-		if NS.UpdateTrinkets then
-			NS.UpdateTrinkets()
-		end
-	end)
-	AddSlider(companionSubcat, "trinketSize", "Trinket Icon Size", 36, 16, 64, 1, "Size (in pixels) of the trinket icons.", function()
-		if NS.LayoutCompanions then
-			NS.LayoutCompanions()
-		end
-	end, fmtPx)
-	AddSlider(companionSubcat, "trinketSpacing", "Trinket Icon Spacing", 4, 0, 50, 1, "Gap between the main button and the trinket group, and between the two trinket icons.", function()
-		if NS.LayoutCompanions then
-			NS.LayoutCompanions()
-		end
-	end, fmtPx)
-	AddDropdown(companionSubcat, "trinketPosition", "Trinket Position", "above", positionOptions,
-		"Which side of the main button the trinket icons appear on. When set to the same side as Defensives, both groups stack together (trinkets closer to the button).", function()
+		"Which side of the main button defensive icons appear on.", function()
 		if NS.LayoutCompanions then NS.LayoutCompanions() end
 	end)
 

@@ -626,7 +626,6 @@ function NS.UpdateCooldownsOnly()
 		end
 	end
 	NS.InterruptCooldownTick()
-	NS.TrinketCooldownTick()
 	NS.DefensiveCooldownTick()
 end
 

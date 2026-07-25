@@ -274,9 +274,6 @@ local function DefaultGlowHostSize(b)
 	if b.isGapCloser then
 		return (NS.db and NS.db.gapCloserSize) or 36
 	end
-	if b.slotID then
-		return (NS.db and NS.db.trinketSize) or 36
-	end
 	return (NS.db and NS.db.buttonSize) or 80
 end
 

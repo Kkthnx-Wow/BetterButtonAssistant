@@ -5,7 +5,7 @@ local _, NS = ...
 --
 -- The per-spec custom canvas page: moving override, spell range list,
 -- personal defensives (+ health threshold), gap closers, and the
--- account-wide trinket blacklist — all with drag-and-drop editors from
+-- gap closers, all with drag-and-drop editors from
 -- Options/Widgets.lua.
 -- ---------------------------------------------------------------------
 
@@ -54,9 +54,6 @@ local function RefreshAdvancedCanvas(canvas)
 	end
 	if canvas.gapCloserEditor then
 		canvas.gapCloserEditor:SetSpellList((cfg and cfg.gapCloserSpellList) or "")
-	end
-	if canvas.trinketBlacklistEditor then
-		canvas.trinketBlacklistEditor:SetSpellList((NS.db and NS.db.trinketBlacklist) or "")
 	end
 	if canvas.defensiveThreshold then
 		canvas.defensiveThreshold:SetValue((cfg and cfg.defensiveHealthThreshold) or 0)
@@ -249,35 +246,7 @@ local function RegisterAdvancedCanvas(category)
 	canvas.gapCloserEditor.canvas = canvas
 	canvas.gapCloserEditor:SetPoint("TOPLEFT", gapAddLabel, "BOTTOMLEFT", 0, -6)
 
-	local div3b = Divider(canvas.gapCloserEditor, -8)
-
-	-- ─── Trinket Blacklist ────────────────────────────────────────────────────
-
-	local _, blNote = Section(div3b, -10,
-		"TRINKET BLACKLIST  ·  Account-wide",
-		"Item IDs to hide from the Trinket Tracker — useful for passive trinkets, teleports, or utility items you don't want cluttering the companion. Drag a trinket here to add it.")
-
-	local blAddLabel = content:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-	blAddLabel:SetPoint("TOPLEFT", blNote, "BOTTOMLEFT", 0, -10)
-	blAddLabel:SetText("Blacklisted Item ID(s):")
-
-	canvas.trinketBlacklistEditor = CreateSpellListEditor(
-		content, 560,
-		"trinketBlacklist",
-		function()
-			if NS.wipe then NS.wipe(NS.TrinketBlacklistCache) end
-			if NS.UpdateTrinkets then NS.UpdateTrinkets()
-			elseif NS.UpdateNow then NS.UpdateNow() end
-		end,
-		"Empty: no items blacklisted. Drag trinkets here to hide them.",
-		function() return NS.db end,
-		NS.ValidateItemID,
-		true
-	)
-	canvas.trinketBlacklistEditor.canvas = canvas
-	canvas.trinketBlacklistEditor:SetPoint("TOPLEFT", blAddLabel, "BOTTOMLEFT", 0, -6)
-
-	local div4 = Divider(canvas.trinketBlacklistEditor, -8)
+	local div4 = Divider(canvas.gapCloserEditor, -8)
 
 	-- ─── Reset ───────────────────────────────────────────────────────────────
 

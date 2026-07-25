@@ -33,9 +33,6 @@ function NS.UpdateNow()
 	if NS.db.interruptEnabled or NS.db.sootheEnabled then
 		NS.UpdateInterrupt()
 	end
-	if NS.db.trinketEnabled then
-		NS.UpdateTrinkets()
-	end
 	if NS.db.defensivesEnabled then
 		NS.UpdateDefensives()
 	end
@@ -259,7 +256,6 @@ local function OnAddonLoaded(name)
 	-- Companion features: register their (conditional) events and lay them out.
 	NS.UpdateInterruptRegistration()
 	NS.UpdateNameplateRegistration()
-	NS.UpdateTrinketRegistration()
 	NS.UpdateDefensiveRegistration()
 	NS.UpdateGapCloserRegistration()
 	NS.UpdateKeyPressFlash()

@@ -116,14 +116,6 @@ NS.C_Item_GetItemInfo = C_Item and C_Item.GetItemInfo
 NS.C_Item_IsItemInRange = C_Item and C_Item.IsItemInRange
 NS.C_Item_RequestLoadItemDataByID = C_Item and C_Item.RequestLoadItemDataByID
 
--- Trinket tracker companion. An equipped item's on-use spell and its icon/itemID are
--- static/player-owned data; the trinket cooldown itself is read secret-safely at the
--- call site (DurationObject swipe + the NeverSecret action-slot isActive), never via
--- the raw start/duration numbers. C_Item.GetItemSpell is the modern namespaced form.
-NS.GetItemSpell = (C_Item and C_Item.GetItemSpell) or GetItemSpell
-NS.GetInventoryItemID = GetInventoryItemID
-NS.GetInventoryItemTexture = GetInventoryItemTexture
-
 -- One interrupt per class line; the first one present in the spellbook wins, then
 -- we resolve its active override (e.g. talented variants). Reimplemented as our
 -- own table rather than copied — same well-known interrupt IDs any tracker uses.
@@ -231,7 +223,6 @@ NS.SpecDefaults = {
 NS.SpecSpellRangeCache = {}
 NS.SpecDefensiveCache = {}
 NS.SpecGapCloserCache = {}
-NS.TrinketBlacklistCache = {}
 
 -- Max companion slots (pool size at creation; actual visible count comes from settings).
 NS.MAX_QUEUE_SLOTS = 5
@@ -323,26 +314,11 @@ NS.defaults = {
 	colorInRange = { 0.4, 1, 0.4 },
 	colorOutRange = { 1, 0.4, 0.4 },
 
-	-- Trinket tracker: shows your equipped on-use trinkets (slots 13/14) above the
-	-- suggestion by default (horizontal row), each with a secret-safe cooldown swipe and a brief proc-style
-	-- glow when it comes off cooldown. On-use-only filtering hides passive trinkets.
-	trinketEnabled = false,
-	trinketOnUseOnly = true, -- only show trinkets that have an on-use spell
-	trinketCombatOnly = false,
-	trinketSize = 36,
-	trinketSpacing = 4, -- gap (px) between the main button and the trinket group
-	trinketBlacklist = "",
 
-	-- Companion group position presets.
-	-- Each controls which side of the main button the group appears on:
-	--   "right"  | "left"  : group is to the right/left, icons stack vertically
-	--   "above"  | "below" : group is above/below the button, icons stack horizontally
-	-- When trinketPosition == defensivePosition the two groups are merged into one
-	-- combined vertical (or horizontal) stack on that side, preserving the order
-	-- trinkets-then-defensives (current behaviour). When they differ they are
-	-- positioned independently.
+	-- Companion group position presets. Each picks which side of the main button
+	-- the group sits on. right/left stack the icons vertically, above/below stack
+	-- them horizontally. Groups sharing a side merge into one stack.
 	interruptPosition  = "right",
-	trinketPosition    = "above",
 	defensivePosition  = "left",
 
 	-- Per-spec advanced settings live under specSettings[<classID>-<specID>].
