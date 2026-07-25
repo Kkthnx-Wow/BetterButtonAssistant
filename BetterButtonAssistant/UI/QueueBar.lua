@@ -45,7 +45,6 @@ local LayoutIconFrameSkin = NS.LayoutIconFrameSkin
 local LayoutCompanionCooldown = NS.LayoutCompanionCooldown
 local ApplyGlowStyle = NS.ApplyGlowStyle
 local SetGlowShown = NS.SetGlowShown
-local SetGlowShownStable = NS.SetGlowShownStable
 local IsSpellGlowing = NS.IsSpellGlowing
 local ApplyCompanionCooldownNumbers = NS.ApplyCompanionCooldownNumbers
 local CompanionSpellTooltipTitle = NS.CompanionSpellTooltipTitle
@@ -354,20 +353,11 @@ local function UpdateButton(b, spellID)
 	UpdateCooldownForSpell(b, spellID)
 	ApplyActionState(b, spellID)
 
-	-- Only glow a clearly-visible button: suppress it once the frame is faded (e.g.
-	-- the out-of-combat alpha), matching how Blizzard hides proc art on dimmed bars
-	-- so a near-transparent button doesn't flash a full-strength shimmer.
+	-- The current pick always shows the blue assisted highlight, a real proc
+	-- overrides it with the gold proc glow. Suppressed once the frame is faded
+	-- (out-of-combat alpha) so a near-transparent button doesn't flash.
 	local visibleEnough = (NS.frame:GetAlpha() or 1) > 0.5
-	if NS.db.glowEnabled and visibleEnough then
-		-- Debounced so a one-tick handoff to an off-proc spell doesn't blink the glow
-		-- off-and-back (which would replay the bright intro). See SetGlowShownStable.
-		SetGlowShownStable(b, IsSpellGlowing(spellID), GetTime())
-	else
-		-- Setting turned off or button faded out: an intentional, immediate change,
-		-- no proc-handoff smoothing, and clear any in-flight settle hold.
-		b._glowOffPendingAt = nil
-		SetGlowShown(b, false)
-	end
+	NS.UpdateMainGlow(b, spellID, visibleEnough)
 
 	b:Show()
 end

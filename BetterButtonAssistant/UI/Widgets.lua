@@ -193,10 +193,8 @@ end
 
 -- The glow uses Blizzard's own action-button flipbook textures, animated with
 -- a FlipBook animation, so it looks exactly like a real proc without any glow
--- library. Two looks are offered through the glowStyle setting.
---   proc = the standard action-button proc loop
---   ants = the blue rotation-helper marching ants
--- Both sheets are a 6x5 grid of 30 frames.
+-- library. proc is the standard gold action-button proc loop, ants is the blue
+-- rotation-helper marching ants. Both sheets are a 6x5 grid of 30 frames.
 local GLOW_ATLAS = {
 	proc = "UI-HUD-ActionBar-Proc-Loop-Flipbook",
 	ants = "rotationhelper_ants_flipbook",
@@ -279,9 +277,13 @@ local function DefaultGlowHostSize(b)
 	return (NS.db and NS.db.buttonSize) or 80
 end
 
--- Points the flipbook texture at the right sheet, sizes it to the icon, and
--- applies the tint. Reconfigured every time the glow starts so a settings or
--- size change takes effect on the next glow.
+-- Points the flipbook texture at the right sheet for the icon's glow mode,
+-- sizes it, and applies the tint. Two modes:
+--   assisted = the blue rotation-helper marching ants (the "cast this" cue on
+--              the current pick), native blue, no tint
+--   proc     = the gold action-button proc loop, tinted for companion glows
+-- Reconfigured every time the glow starts so a settings, mode, or size change
+-- takes effect on the next glow.
 local function ConfigureGlow(b, f)
 	local size = b:GetWidth()
 	if not size or size <= 0 then
@@ -289,14 +291,20 @@ local function ConfigureGlow(b, f)
 		b:SetSize(size, size)
 	end
 
-	local style = (NS.db and NS.db.glowStyle) or "proc"
-	local atlas = GLOW_ATLAS[style] or GLOW_ATLAS.proc
-	f.tex:SetAtlas(atlas)
-	-- The flipbook art extends past the icon, roughly 1.4x for the proc sheet
-	-- and a bit more for the ants sheet, so the glow rings the outside edge.
-	local mul = (style == "ants") and (66 / 45) or 1.4
+	local assisted = b._glowMode == "assisted"
+	f.tex:SetAtlas(assisted and GLOW_ATLAS.ants or GLOW_ATLAS.proc)
+	-- The flipbook art extends past the icon so the glow rings the outside edge,
+	-- a bit wider for the ants sheet.
+	local mul = assisted and (66 / 45) or 1.4
 	local dim = size * mul
 	f.tex:SetSize(dim, dim)
+
+	if assisted then
+		-- Native blue, no tint.
+		f.tex:SetDesaturated(false)
+		f.tex:SetVertexColor(1, 1, 1, 1)
+		return
+	end
 
 	local r, g, bl = ResolveGlowColor(b)
 	if r then
@@ -336,8 +344,7 @@ function NS.AttachProcGlow(b)
 	end)
 end
 
--- Re-applies the glow with current settings (style, color, size). No-op when
--- the icon is not currently glowing.
+-- Re-applies the glow with current settings. No-op when not glowing.
 function NS.ApplyGlowStyle(b)
 	if b and b._glowActive then
 		ProcGlowStart(b)
@@ -346,51 +353,52 @@ end
 
 NS.ApplyGlowColor = NS.ApplyGlowStyle
 
-function NS.SetGlowShown(b, shown)
+-- Shows or hides the glow on an icon. mode is "proc" (default) or "assisted".
+-- Restarts when the mode changes on an already-glowing icon so the atlas swaps.
+function NS.SetGlowShown(b, shown, mode)
 	if not b then
 		return
 	end
 	shown = not not shown
-	if b._glowActive == shown then
+	mode = mode or "proc"
+	if b._glowActive == shown and (not shown or b._glowMode == mode) then
 		return
 	end
 	if shown then
+		b._glowMode = mode
 		ProcGlowStart(b)
 	else
 		ProcGlowStop(b)
 	end
 end
 
--- Glow hysteresis for the main suggestion button. The pick can flip to an
--- off-proc spell for a single tick while a maintained proc is still lit on the
--- spell it hands back to. Turning the glow off on that one-tick gap and back on
--- the next tick would replay the bright intro, so ON is immediate but OFF holds
--- for GLOW_OFF_SETTLE first. If the decision flips back to ON inside that window
--- the glow never stopped, so there is no blink. A genuinely sustained off-proc
--- suggestion still clears once the window passes. The window spans about two
--- combat ticks, short enough to be invisible.
-local GLOW_OFF_SETTLE = 0.25
-function NS.SetGlowShownStable(b, want, now)
+-- Drives the main button glow. The current pick always shows the blue assisted
+-- highlight (when enabled), and a real proc overrides it with the gold proc
+-- glow. A short hold keeps a flickering proc from strobing between gold and blue
+-- on the one-tick builder handoff.
+local PROC_HOLD = 0.25
+function NS.UpdateMainGlow(b, spellID, visibleEnough)
 	if not b then
 		return
 	end
-	want = not not want
-	if want then
-		b._glowOffPendingAt = nil
-		NS.SetGlowShown(b, true)
+	local hasPick = spellID and spellID ~= "placeholder"
+	if not hasPick or not visibleEnough then
+		b._procHoldUntil = nil
+		NS.SetGlowShown(b, false)
 		return
 	end
-	if not b._glowActive then
-		b._glowOffPendingAt = nil
-		return
+
+	local now = GetTime()
+	if NS.db.glowEnabled and NS.IsSpellGlowing(spellID) then
+		b._procHoldUntil = now + PROC_HOLD
 	end
-	now = now or GetTime()
-	if not b._glowOffPendingAt then
-		b._glowOffPendingAt = now
-		return
-	end
-	if now - b._glowOffPendingAt >= GLOW_OFF_SETTLE then
-		b._glowOffPendingAt = nil
+	local wantProc = b._procHoldUntil and now < b._procHoldUntil
+
+	if wantProc then
+		NS.SetGlowShown(b, true, "proc")
+	elseif NS.db.assistedHighlight then
+		NS.SetGlowShown(b, true, "assisted")
+	else
 		NS.SetGlowShown(b, false)
 	end
 end

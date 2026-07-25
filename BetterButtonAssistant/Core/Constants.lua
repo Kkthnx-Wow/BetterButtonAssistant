@@ -340,10 +340,10 @@ NS.defaults = {
 	-- when the recommended spell is procced/important.
 	glowEnabled = true,
 	glowColor = "gold",
-	-- Proc-glow look. "proc" is the standard action-button proc flipbook (gold).
-	-- "ants" is the blue rotation-helper marching ants. Both are native Blizzard
-	-- flipbook sheets, no glow library.
-	glowStyle = "proc",
+	-- Always highlight the current pick with the blue rotation-helper marching
+	-- ants, the "cast this next" cue. A real proc overrides it with the gold
+	-- proc glow while the proc is up.
+	assistedHighlight = true,
 
 	-- Show a spell tooltip on hover. Note: while the frame is locked, enabling this
 	-- keeps the mouse active (so it can capture hover), otherwise a locked frame is

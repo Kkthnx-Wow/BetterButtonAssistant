@@ -136,10 +136,4 @@ function NS.MigrateDatabase(db)
 		db.schemaVersion = 3
 	end
 
-	-- Renamed glow style values (safe to run every load).
-	if db.glowStyle == "actionbar" then
-		db.glowStyle = "proc"
-	elseif db.glowStyle == "onebutton" then
-		db.glowStyle = "ants"
-	end
 end

@@ -4,9 +4,15 @@ All notable changes to **BetterButtonAssistant** are documented here.
 
 This project follows [Semantic Versioning](https://semver.org/).
 
-## [2.0.0] — Unreleased (rework branch)
+## [2.0.0] - Unreleased (rework branch)
 
-### Changed — the queue-first rework
+### Added
+- **Assisted highlight.** The current pick now always rings with the blue
+  rotation-helper glow so it reads as "press this", the way Blizzard's own
+  assisted button does. A real proc briefly overrides it with the gold proc
+  glow. Toggle under Visuals. This replaces the old Glow Style dropdown.
+
+### Changed - the queue-first rework
 - **Queue-first display.** The addon now renders a queue of upcoming Assisted
   Combat spells, JustAC-style: icon 1 is the classic main button (Masque,
   proc glow, keybind, cooldown + cast progress, range/pooling tint, key-press
