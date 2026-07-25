@@ -29,7 +29,7 @@ local function UpdateRangeReadoutAnchor()
 	end
 	rangeReadout:ClearAllPoints()
 
-	-- Use the chained below-side extent (interrupt + queue + stacks on "below").
+	-- Use the chained below-side extent (whatever else stacked on "below").
 	local belowUsed = NS.Companions.GetSideUsed("below")
 	if belowUsed > 0 then
 		rangeReadout:SetPoint("TOP", NS.frame, "BOTTOM", 0, -(belowUsed + 2))
@@ -155,6 +155,6 @@ function NS.LayoutRangeReadout()
 	end
 end
 
--- Re-anchor after the stacked groups AND the queue (priority 90 = last) so the
+-- Re-anchor last (priority 90) so the
 -- readout hangs below whatever else landed on the "below" side.
 NS.Companions.RegisterPost(UpdateRangeReadoutAnchor, 90)

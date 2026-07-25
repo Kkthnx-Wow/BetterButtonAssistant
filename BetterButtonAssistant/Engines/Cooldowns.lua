@@ -239,7 +239,7 @@ end
 -- ---------------------------------------------------------------------
 
 -- Shared secret-safe cooldown swipe renderer for the companion icons (interrupt +
--- trinket/queue/defensive). Renders the swipe onto `cd` and returns readiness:
+-- interrupt/defensive). Renders the swipe onto `cd` and returns readiness:
 --   true  = ready (off cooldown)
 --   false = on cooldown
 --   nil   = unknown (off-bar on Midnight, where reading the number isn't secret-safe)

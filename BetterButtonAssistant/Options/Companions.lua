@@ -23,7 +23,7 @@ function O.BuildCompanions(ui)
 	local companionSubcat, companionLayout = Settings.RegisterVerticalLayoutSubcategory(category, "Companions")
 
 	AddSectionHeader(companionLayout, "Shared Display", "Display options shared by the small companion icons around the main suggestion.")
-	AddCheckbox(companionSubcat, "companionCooldownNumbers", "Companion Cooldown Numbers", false, "Show Blizzard cooldown countdown numbers on companion cooldown swipes (interrupt, defensives, and the rotation queue). Off by default to keep the icons clean.", function()
+	AddCheckbox(companionSubcat, "companionCooldownNumbers", "Companion Cooldown Numbers", false, "Show Blizzard cooldown countdown numbers on companion cooldown swipes (interrupt and defensives). Off by default to keep the icons clean.", function()
 		if NS.LayoutCompanions then
 			NS.LayoutCompanions()
 		end

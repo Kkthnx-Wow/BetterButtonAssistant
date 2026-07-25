@@ -26,9 +26,7 @@ function NS.UpdateNow()
 		return
 	end
 
-	-- Compose the queue (pos 1 = live pick, 2+ = reordered rotation) and render.
-	local spells = NS.Queue.Compose(NS.db.queueLength or 1)
-	NS.RenderQueue(spells)
+	NS.RenderMain(NS.CollectNextSpell())
 
 	if NS.db.interruptEnabled or NS.db.sootheEnabled then
 		NS.UpdateInterrupt()

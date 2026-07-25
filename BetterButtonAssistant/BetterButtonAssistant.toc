@@ -47,17 +47,16 @@ Data\SpellInfo.lua
 Data\Defensives.lua
 Data\Range.lua
 
-# Engines — Assisted Combat queue collection + cooldown rendering.
-Engines\Queue.lua
+# Engines - the next-cast suggestion picker and cooldown rendering.
+Engines\Suggestion.lua
 Engines\Cooldowns.lua
 
-# UI — shared widget factory (icon skin, proc glow, flash, companion icons),
-# companion layout registry, movable anchor + visibility rules, and the
-# queue bar (the primary display: main button = icon 1, rotation trail 2+).
+# UI - shared widget factory (icon skin, proc glow, flash, companion icons),
+# companion layout registry, movable anchor + visibility rules, main button.
 UI\Widgets.lua
 UI\Companions.lua
 UI\Anchor.lua
-UI\QueueBar.lua
+UI\MainButton.lua
 
 # Modules — self-contained companion features. Each owns its frames, events,
 # layout hooks, and Companions-registry registrations.

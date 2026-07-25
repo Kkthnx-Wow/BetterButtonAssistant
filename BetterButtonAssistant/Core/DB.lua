@@ -106,33 +106,16 @@ function NS.MigrateDatabase(db)
 		db.schemaVersion = 2
 	end
 	if version < 3 then
-		-- v2 -> v3: the queue PREVIEW becomes the queue-first display.
-		--   queueEnabled + queueCount -> queueLength (total icons incl. the main
-		--   button, 1 = classic single-button look)
-		if db.queueEnabled ~= nil then
-			if db.queueEnabled then
-				db.queueLength = (NS.tonumber(db.queueCount) or 3) + 1
-			else
-				db.queueLength = 1
-			end
-			db.queueEnabled = nil
+		-- v2 -> v3: the rotation queue was removed. Drop its old keys so they do not
+		-- linger in saved variables. The main button stands on its own now.
+		for _, k in NS.ipairs({
+			"queueEnabled", "queueCount", "queueSize", "queuePosition", "queueAlignment",
+			"queueLayoutDirection", "queueLength", "queueIconSize", "queueSpacing",
+			"queueGrowth", "queueCombatOnly", "queueShowKeybinds2Plus",
+			"queueShowCooldowns2Plus", "queueProcGlow2Plus", "queueDimUnusable2Plus",
+		}) do
+			db[k] = nil
 		end
-		db.queueCount = nil
-		--   queueSize -> queueIconSize
-		if db.queueSize ~= nil then
-			db.queueIconSize = db.queueSize
-			db.queueSize = nil
-		end
-		--   queuePosition (+ direction/alignment, both dropped) -> queueGrowth:
-		--   the trail is now always a straight chain out of the main button.
-		local pos = db.queuePosition
-		if pos ~= nil then
-			local map = { right = "RIGHT", left = "LEFT", above = "UP", below = "DOWN" }
-			db.queueGrowth = map[pos] or "RIGHT"
-			db.queuePosition = nil
-		end
-		db.queueAlignment = nil
-		db.queueLayoutDirection = nil
 		db.schemaVersion = 3
 	end
 

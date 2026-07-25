@@ -223,7 +223,6 @@ NS.SpecDefensiveCache = {}
 NS.SpecGapCloserCache = {}
 
 -- Max companion slots (pool size at creation, actual visible count comes from settings).
-NS.MAX_QUEUE_SLOTS = 5
 NS.MAX_DEFENSIVE_SLOTS = 4
 -- Gap closer shows one icon at a time (the highest-priority ready mover), so a single
 -- frame is all we ever need, kept as a constant for symmetry with the other companions.
@@ -354,21 +353,6 @@ NS.defaults = {
 
 	checkVisibleButton = true, -- affects GetNextCastSpell on some setups
 
-	-- Queue bar (v3, queue-first): the display is a queue of upcoming Assisted
-	-- Combat spells. Icon 1 is the classic main button, icons 2+ come from
-	-- Engines/Queue.lua (rotation list, procs floated first). queueLength is the
-	-- TOTAL icon count including the main button, set 1 for the classic
-	-- single-button look. queueGrowth is the direction the trail extends.
-	queueLength = 4,
-	queueIconSize = 34,
-	queueSpacing = 4,
-	queueGrowth = "DOWN", -- DOWN | UP = horizontal row, LEFT | RIGHT = vertical column
-	queueCombatOnly = false,
-	-- Trail icon decorations (icons 2+). All secret-safe render paths.
-	queueShowKeybinds2Plus = true,
-	queueShowCooldowns2Plus = true,
-	queueProcGlow2Plus = true,
-	queueDimUnusable2Plus = true,
 
 	-- Personal defensives: per-spec spell list (Advanced) shown as icons on the left.
 	-- Glow when ready + health gate passes (secret health in combat = fail open).

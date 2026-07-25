@@ -17,7 +17,7 @@ local _, NS = ...
 --                                       size(), gap(), position()
 --                                     Groups on the same side merge into one
 --                                     centered stack in registration order.
---   Companions.RegisterPost(fn)    , anchored LAST (queue bar, readouts);
+--   Companions.RegisterPost(fn)    , anchored LAST (readouts);
 --                                     may read GetSideUsed() for chaining.
 --   Companions.RegisterSig(fn)     , extra layout-signature material, the
 --                                     relayout only runs when the combined
@@ -44,7 +44,7 @@ function Companions.RegisterGroup(spec)
 end
 
 -- Lower priority runs first (default 50). The range readout registers at 90 so
--- it always anchors after the queue has consumed its side, regardless of the
+-- it always anchors after the other groups have consumed their side, regardless of the
 -- order the modules load in.
 function Companions.RegisterPost(fn, priority)
 	posts[#posts + 1] = { fn = fn, priority = priority or 50, order = #posts }
@@ -252,7 +252,6 @@ local LAYOUT_PASSES = {
 	"LayoutInterrupt",
 	"LayoutNameplateCounter",
 	"LayoutRangeReadout",
-	"QueueLayoutPass",
 	"DefensiveLayoutPass",
 	"GapCloserLayoutPass",
 }
