@@ -24,24 +24,14 @@ ignore = {
 	"621",
 }
 
+-- Globals this addon writes: its saved variables, slash command and popup.
 globals = {
-	"BankFrame",
-	"BigDebuffs",
-	"BuffFrame",
-	"DBM",
-	"ExtraAbilityContainer",
-	"ExtraActionBarFrame",
-	"KkthnxUI",
-	"KkthnxUIDB",
-	-- NexEnhance globals (the single addon handle + its saved variables).
-	"NexEnhance",
-	"NexEnhanceDB",
-	"NexEnhanceCharDB",
-	"NexEnhanceEventFrame",
+	"BetterButtonAssistantDB",
+	"SLASH_BETTERBUTTONASSISTANT1",
+	"SLASH_BETTERBUTTONASSISTANT2",
+	"SLASH_BETTERBUTTONASSISTANT3",
 	"SlashCmdList",
 	"StaticPopupDialogs",
-	"ZoneAbilityFrame",
-	"string",
 }
 read_globals = {
 	-- Globals used by NexEnhance that were not already whitelisted.
@@ -44145,3 +44135,19 @@ read_globals = {
 		},
 	},
 }
+
+-- 12.x APIs the generated list above predates.
+local function AddFields(tableName, names)
+	local entry = read_globals[tableName]
+	for i = 1, #names do
+		entry.fields[#entry.fields + 1] = names[i]
+	end
+end
+
+read_globals[#read_globals + 1] = "C_AssistedCombat"
+read_globals[#read_globals + 1] = "C_CurveUtil"
+read_globals[#read_globals + 1] = "UnitHealthPercent"
+AddFields("C_Spell", { "GetSpellCooldownDuration" })
+AddFields("C_ActionBar", { "GetActionCooldown", "GetActionCooldownDuration" })
+AddFields("C_SpellBook", { "IsSpellKnown", "IsSpellInSpellBook", "FindSpellOverrideByID", "FindBaseSpellByID" })
+read_globals.Enum.fields.LuaCurveType = { fields = { "Step" } }

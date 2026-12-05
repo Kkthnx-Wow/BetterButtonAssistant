@@ -14,39 +14,34 @@ local issecretvalue = NS.issecretvalue
 
 -- Shared services (load earlier in the .toc).
 local frame = NS.frame
-local addonFrame = NS.addonFrame
 local BuildCompanionIcon = NS.BuildCompanionIcon
 local SetupCompanionTooltip = NS.SetupCompanionTooltip
 local CompanionSpellTooltipTitle = NS.CompanionSpellTooltipTitle
 local SetGlowShown = NS.SetGlowShown
 local RenderCooldownReadiness = NS.RenderCooldownReadiness
-local ResolveActionSlot = NS.ResolveActionSlot
 local LayoutCompanionCooldown = NS.LayoutCompanionCooldown
 local ApplyGlowStyle = NS.ApplyGlowStyle
 local ApplyCompanionCooldownNumbers = NS.ApplyCompanionCooldownNumbers
 local ApplyActionState = NS.ApplyActionState
 local SpellIDChanged = NS.SpellIDChanged
-local C_ActionBar_GetActionCooldown = NS.C_ActionBar_GetActionCooldown
+local PlayerKnowsSpell = NS.PlayerKnowsSpell
 local C_Spell_IsSpellInRange = NS.C_Spell_IsSpellInRange
 local C_Spell_GetSpellTexture = NS.C_Spell_GetSpellTexture
 
-local DEFENSIVE_DIM = 0.55
+local GAPCLOSER_DIM = 0.55
 
 -- Module state.
 local gapCloserFrames
 local gapCloserHideAfter = 0 -- hide-debounce deadline, smooths melee-boundary jitter
 
 -- Cheap readiness probe (no swipe render): true = ready, false = on cooldown,
--- nil = unknown (off-bar or no data). Same resolution order as the interrupt.
+-- nil = unknown. Same NeverSecret isActive source as every other companion.
 local function GapCloserReadiness(spellID)
-	local slot = ResolveActionSlot(spellID)
-	if slot and C_ActionBar_GetActionCooldown then
-		local info = C_ActionBar_GetActionCooldown(slot)
-		if info and info.isActive ~= nil and not (issecretvalue and issecretvalue(info.isActive)) then
-			return not info.isActive
-		end
+	local active = NS.GetCooldownState(spellID, true)
+	if active == nil then
+		return nil
 	end
-	return nil
+	return not active
 end
 
 -- True unless the spell is CONFIRMED out of its own range to the target (nil/secret
@@ -94,7 +89,7 @@ local function SelectGapCloserSpell()
 	local fallback
 	for i = 1, #list do
 		local sid = list[i]
-		if sid and sid > 0 and (not NS.IsSpellKnown or NS.IsSpellKnown(sid))
+		if sid and sid > 0 and PlayerKnowsSpell(sid)
 			and not GapCloserIsCurrentSuggestion(sid) and GapCloserInRange(sid) then
 			if GapCloserReadiness(sid) ~= false then
 				return sid -- ready or unknown-readiness: good enough to suggest now
@@ -108,8 +103,7 @@ end
 local function UpdateGapCloserIcon(f, spellID)
 	if not spellID then
 		f.spellID = nil
-		f.cooldown:Clear()
-		f.cooldown:Hide()
+		NS.ClearCooldown(f.cooldown)
 		SetGlowShown(f, false)
 		f:Hide()
 		return
@@ -131,7 +125,7 @@ local function UpdateGapCloserIcon(f, spellID)
 	end
 
 	SetGlowShown(f, NS.db.gapCloserGlow and readiness == true)
-	f:SetAlpha(onCd and DEFENSIVE_DIM or 1)
+	f:SetAlpha(onCd and GAPCLOSER_DIM or 1)
 	f:Show()
 end
 
@@ -182,14 +176,16 @@ function NS.LayoutGapClosers()
 	NS.InvalidateCompanionLayout()
 end
 
-function NS.UpdateGapClosers()
-	local function hideAll()
-		if gapCloserFrames then
-			for i = 1, #gapCloserFrames do
-				gapCloserFrames[i]:Hide()
-			end
+-- File-level so the per-tick update doesn't build a closure every call.
+local function hideAll()
+	if gapCloserFrames then
+		for i = 1, #gapCloserFrames do
+			gapCloserFrames[i]:Hide()
 		end
 	end
+end
+
+function NS.UpdateGapClosers()
 
 	if not NS.db or not NS.db.gapCloserEnabled or not frame or not frame:IsVisible() then
 		return hideAll()

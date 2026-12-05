@@ -9,13 +9,10 @@ local _, NS = ...
 -- flash. Everything else in the addon hangs off this button as a companion.
 -- ---------------------------------------------------------------------
 
-local IS_DURATION_COOLDOWNS = NS.IS_DURATION_COOLDOWNS
-local C_ActionBar_GetActionCooldown = NS.C_ActionBar_GetActionCooldown
-local C_ActionBar_GetActionCooldownDuration = NS.C_ActionBar_GetActionCooldownDuration
-local C_Spell_GetSpellCooldownDuration = NS.C_Spell_GetSpellCooldownDuration
-
 -- Player cast/channel progress + empower staging (for the optional cast-progress
--- swipe). These read only the player's own cast timing, which is never secret.
+-- swipe). UnitCastingInfo/UnitChannelInfo are SecretWhenUnitSpellCastRestricted in
+-- 12.0.7, so every value is checked with issecretvalue before any arithmetic.
+local issecretvalue = NS.issecretvalue
 local UnitCastingInfo = NS.UnitCastingInfo
 local UnitChannelInfo = NS.UnitChannelInfo
 local GetUnitEmpowerStageDuration = NS.GetUnitEmpowerStageDuration
@@ -26,10 +23,8 @@ local C_Spell_GetSpellTexture = NS.C_Spell_GetSpellTexture
 local frame = NS.frame
 local SpellIDChanged = NS.SpellIDChanged
 local SafeSetCooldown = NS.SafeSetCooldown
-local ResolveActionSlot = NS.ResolveActionSlot
-local GetSpellCooldownForDisplay = NS.GetSpellCooldownForDisplay
+local RenderSpellCooldown = NS.RenderSpellCooldown
 local ApplyCooldownFontSize = NS.ApplyCooldownFontSize
-local RefreshMainCooldownFont = NS.RefreshMainCooldownFont
 local LayoutIconFrameSkin = NS.LayoutIconFrameSkin
 local ApplyGlowStyle = NS.ApplyGlowStyle
 local SetGlowShown = NS.SetGlowShown
@@ -92,71 +87,47 @@ function NS.ApplyCooldownStyle(b)
 	b.cooldown:SetSwipeColor(0, 0, 0, showCD and 0.8 or 0)
 	b.cooldown:SetHideCountdownNumbers(false)
 	local size = b:GetWidth() or (NS.db and NS.db.buttonSize) or 40
-	ApplyCooldownFontSize(b.cooldown, size, true)
+	ApplyCooldownFontSize(b.cooldown, size)
 end
 
 -- ---------------------------------------------------------------------
 -- Cooldown / cast progress
 -- ---------------------------------------------------------------------
 
--- Midnight (build 66562+) secret-safe swipe. Returns a DurationObject the Cooldown
--- widget can render without us ever reading the secret start/duration, or nil when
--- the spell isn't on cooldown or can't be resolved. Prefer the action-bar slot
--- (GetActionCooldown(slot).isActive is NeverSecret so we can gate the swipe on/off),
--- otherwise the spell DurationObject, which self-describes its active state.
-local function GetCooldownDurationObject(spellID)
-	local slot = ResolveActionSlot(spellID)
-	if slot and C_ActionBar_GetActionCooldownDuration then
-		local info = C_ActionBar_GetActionCooldown and C_ActionBar_GetActionCooldown(slot)
-		if info and info.isActive then
-			return C_ActionBar_GetActionCooldownDuration(slot)
-		end
-		return nil
-	end
-
-	if C_Spell_GetSpellCooldownDuration then
-		local ok, durObj = NS.pcall(C_Spell_GetSpellCooldownDuration, spellID)
-		if ok then
-			return durObj
-		end
-	end
-
-	return nil
+-- True when any of the values is secret, so arithmetic on them would error.
+local function AnySecret(a, b, c)
+	return issecretvalue and (issecretvalue(a) or issecretvalue(b) or issecretvalue(c)) or false
 end
 
 -- Evoker empower staging. An empowered spell is a channel reporting numStages > 0,
--- the player advances through stages over time. We walk the per-stage durations
--- (all GetTime-based, never secret) to find the current stage, and call it "ready
--- to release" once it reaches the configured minimum. Returns false for any other
--- class or spell so callers fall through to normal cooldown handling.
-local function IsEmpowerReady()
-	if not UnitChannelInfo or not GetUnitEmpowerStageDuration then
+-- the player advances through stages over time. We walk the per-stage durations to
+-- find the current stage, and call it "ready to release" once it reaches the
+-- configured minimum. Any secret input reads as "not ready".
+local function IsEmpowerReady(startMS, numStages, now)
+	if not GetUnitEmpowerStageDuration then
 		return false
 	end
-
-	local _, _, _, startMS, _, _, _, _, _, numStages = UnitChannelInfo("player")
-	if not numStages or numStages <= 0 or not startMS then
-		return false
-	end
-
-	local elapsed = GetTime() - startMS / 1000
+	local elapsed = now - startMS / 1000
 	local cumulative, currentStage = 0, 0
 	for i = 0, numStages - 1 do
-		cumulative = cumulative + GetUnitEmpowerStageDuration("player", i) / 1000
+		local stageMS = GetUnitEmpowerStageDuration("player", i)
+		if not stageMS or (issecretvalue and issecretvalue(stageMS)) then
+			return false
+		end
+		cumulative = cumulative + stageMS / 1000
 		if elapsed >= cumulative then
 			currentStage = i + 1
 		end
 	end
-
 	local minStage = NS.db.empowerMinStage or 1
 	return minStage > 0 and currentStage >= minStage
 end
 
--- Optionally mirrors the player's in-progress hardcast or channel as the swipe. The
--- timing comes from the player's own cast (UnitCastingInfo/UnitChannelInfo), which is
--- never secret. Empowered channels are special-cased: once the release stage is
--- reached the swipe clears, reading as "let go now" rather than a filling bar.
--- Returns true when it took over the swipe so the caller skips the cooldown path.
+-- Optionally mirrors the player's in-progress hardcast or channel as the swipe.
+-- Empowered channels are special-cased: once the release stage is reached the swipe
+-- clears, reading as "let go now" rather than a filling bar. Returns true when it
+-- took over the swipe so the caller skips the cooldown path. Secret timing (a
+-- restricted cast) falls through to the normal cooldown swipe.
 local function TryShowCastProgress(b)
 	if not UnitCastingInfo or not UnitChannelInfo then
 		return false
@@ -166,23 +137,20 @@ local function TryShowCastProgress(b)
 
 	-- Channels (includes empowered spells, which report numStages > 0).
 	local name, _, _, startMS, endMS, _, _, _, _, numStages = UnitChannelInfo("player")
-	if name and startMS and endMS and endMS / 1000 > now then
-		if numStages and numStages > 0 and IsEmpowerReady() then
-			b.cooldown:Clear()
-			b.cooldown:Hide()
+	if not AnySecret(name, startMS, endMS) and name and startMS and endMS and endMS / 1000 > now then
+		if numStages and not AnySecret(numStages) and numStages > 0 and IsEmpowerReady(startMS, numStages, now) then
+			NS.ClearCooldown(b.cooldown)
 			return true
 		end
 		if SafeSetCooldown(b.cooldown, startMS / 1000, (endMS - startMS) / 1000) then
-			RefreshMainCooldownFont(b)
 			return true
 		end
 	end
 
 	-- Hardcasts.
 	name, _, _, startMS, endMS = UnitCastingInfo("player")
-	if name and startMS and endMS and endMS / 1000 > now then
+	if not AnySecret(name, startMS, endMS) and name and startMS and endMS and endMS / 1000 > now then
 		if SafeSetCooldown(b.cooldown, startMS / 1000, (endMS - startMS) / 1000) then
-			RefreshMainCooldownFont(b)
 			return true
 		end
 	end
@@ -192,8 +160,7 @@ end
 
 local function UpdateCooldownForSpell(b, spellID)
 	if not NS.db.showCooldown then
-		b.cooldown:Clear()
-		b.cooldown:Hide()
+		NS.ClearCooldown(b.cooldown)
 		return
 	end
 
@@ -203,43 +170,31 @@ local function UpdateCooldownForSpell(b, spellID)
 		return
 	end
 
-	-- Midnight: SetCooldown rejects secret start/duration, so drive the swipe from a
-	-- DurationObject instead. This shows the cooldown in combat, where the legacy path
-	-- could only hide it once the values went secret.
-	if IS_DURATION_COOLDOWNS then
-		local durObj = GetCooldownDurationObject(spellID)
-		if durObj then
-			b.cooldown:SetCooldownFromDurationObject(durObj)
-			b.cooldown:Show()
-			RefreshMainCooldownFont(b)
-		else
-			b.cooldown:Clear()
-			b.cooldown:Hide()
-		end
-		return
-	end
-
-	-- Pre-66562 / pre-Midnight: classic start/duration passthrough.
-	local startTime, duration, _, modRate = GetSpellCooldownForDisplay(spellID)
-	if duration then
-		SafeSetCooldown(b.cooldown, startTime, duration, modRate)
-		RefreshMainCooldownFont(b)
-	else
-		b.cooldown:Hide()
-	end
+	-- SetCooldown rejects secret start/duration from addon code, so the swipe always
+	-- comes from a DurationObject gated on the NeverSecret isActive flag.
+	RenderSpellCooldown(b.cooldown, spellID)
 end
 
 -- ---------------------------------------------------------------------
 -- Render
 -- ---------------------------------------------------------------------
 
+-- Writes the hotkey FontString only when the text changes (this runs every tick).
+local function SetHotkeyText(b, text)
+	if b._shownHotkey == text then
+		return
+	end
+	b._shownHotkey = text
+	b.hotkey:SetText(text)
+	b.hotkey:SetShown(text ~= "")
+end
+
 local function UpdateButton(b, spellID)
 	if not spellID then
 		b.spellID = nil
 		b.icon:SetTexture(nil)
-		b.hotkey:SetText("")
-		b.cooldown:Clear()
-		b.cooldown:Hide()
+		SetHotkeyText(b, "")
+		NS.ClearCooldown(b.cooldown)
 		SetGlowShown(b, false)
 		b:Hide()
 		return
@@ -249,10 +204,8 @@ local function UpdateButton(b, spellID)
 		-- Unlocked placement aid only: drag the frame without a live pick.
 		b.spellID = "placeholder"
 		b.icon:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark")
-		b.hotkey:SetText("Drag")
-		b.hotkey:Show()
-		b.cooldown:Clear()
-		b.cooldown:Hide()
+		SetHotkeyText(b, "Drag")
+		NS.ClearCooldown(b.cooldown)
 		SetGlowShown(b, false)
 		b:Show()
 		return
@@ -274,18 +227,22 @@ local function UpdateButton(b, spellID)
 	-- Keep the cached hotkey text around whenever it's needed for display (showKeybind)
 	-- or for the key-press flash matcher, otherwise the flash has nothing to compare a
 	-- press against when the visible keybind is turned off.
+	-- The text is re-resolved when the pick changes or when ReadKeybindings rebuilt the
+	-- bind database (rebind, bar swap, form or stealth change), and the FontString is
+	-- only touched when the displayed text differs.
+	local text = ""
 	if NS.db.showKeybind or NS.db.flashOnKeyPress then
-		if spellChanged or b._hotkeyText == nil then
+		if spellChanged or b._hotkeyText == nil or b._hotkeyGen ~= NS.KeybindGeneration then
 			b._hotkeyText = NS.GetKeyBindForSpellID(spellID) or ""
+			b._hotkeyGen = NS.KeybindGeneration
 		end
-		local text = (NS.db.showKeybind and b._hotkeyText) or ""
-		b.hotkey:SetText(text)
-		b.hotkey:SetShown(text ~= "")
+		if NS.db.showKeybind then
+			text = b._hotkeyText
+		end
 	else
 		b._hotkeyText = nil
-		b.hotkey:SetText("")
-		b.hotkey:Hide()
 	end
+	SetHotkeyText(b, text)
 
 	UpdateCooldownForSpell(b, spellID)
 	ApplyActionState(b, spellID)

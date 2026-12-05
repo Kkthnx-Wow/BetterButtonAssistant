@@ -15,6 +15,8 @@ local math_floor = math.floor
 local math_ceil = math.ceil
 local C_Spell_GetOverrideSpell = NS.C_Spell_GetOverrideSpell
 local FindSpellOverrideByID = NS.FindSpellOverrideByID
+local GetShapeshiftFormID = NS.GetShapeshiftFormID
+local IsStealthed = IsStealthed
 -- Midnight (12.0) secret-value detector, nil on pre-Midnight clients (no-op guard).
 local issecretvalue = NS.issecretvalue
 
@@ -73,6 +75,17 @@ function NS.GetDisplaySpellID(spellID)
 	return overrideID or spellID
 end
 
+-- keys[action][page] = display text. One entry per bar page so the form/stealth
+-- bar order in GetBindingForAction can pick the bind from the right bar.
+local function SaveKeybind(keys, action, page, text)
+	local entry = keys[action]
+	if not entry then
+		entry = {}
+		keys[action] = entry
+	end
+	entry[page] = text
+end
+
 function NS.StoreKeybindInfo(page, key, aType, id, console)
 	if not key or not aType or not id then
 		return
@@ -84,7 +97,7 @@ function NS.StoreKeybindInfo(page, key, aType, id, console)
 	-- changes every GCD, so caching a binding for it would map whatever spell is
 	-- currently suggested onto the assist key (transient and wrong). The
 	-- spell's real keybind on an actual bar slot is still captured separately.
-	if console == "assistedcombat" or (aType == "spell" and id == "assistedcombat") then
+	if console == "assistedcombat" then
 		return
 	end
 
@@ -94,66 +107,47 @@ function NS.StoreKeybindInfo(page, key, aType, id, console)
 	-- keybind up by). Items never get queried, the suggestion is always a spell,
 	-- so item slots are only relevant when a macro resolves to a spell (handled below).
 	local action = NS.tostring(id)
+	local spellNum = aType == "spell" and NS.tonumber(id) or nil
 
-	if action then
-		if aType == "macro" then
-			local _, _, spellID = NS.GetMacroSpell(id)
-			if spellID then
-				action = NS.tostring(spellID)
-			else
-				local _, link = NS.GetMacroItem(id)
-				if link then
-					local itemID = link:match("item:(%d+)")
-					if itemID then
-						action = itemID
-					end
-				end
-			end
+	-- For a macro slot GetActionInfo already returns the spell the macro shows:
+	-- ("macro", spellID, "spell"). Any other macro has no spell to key on.
+	if aType == "macro" and console == "spell" then
+		spellNum = NS.tonumber(id)
+	end
+
+	-- ConsolePort hands over its own formatted button string, everything else is a
+	-- binding token that gets abbreviated.
+	local text
+	if console == "cPort" then
+		text = key:gsub(":%d+:%d+:0:0", ":0:0:0:0")
+	else
+		text = NS.improvedGetBindingText(key)
+	end
+
+	SaveKeybind(keys, action, page, text)
+
+	-- Spells (direct or through a macro) are also stored under their base and
+	-- current display ID so talent/proc transforms still find the bind.
+	if spellNum then
+		local baseID = NS.FindBaseSpellByID and NS.FindBaseSpellByID(spellNum)
+		if baseID and baseID ~= spellNum then
+			SaveKeybind(keys, NS.tostring(baseID), page, text)
 		end
-
-		local function save(act)
-			keys[act] = keys[act] or {
-				lower = {},
-				upper = {},
-				console = {},
-			}
-
-			if console == "cPort" then
-				local newKey = key:gsub(":%d+:%d+:0:0", ":0:0:0:0")
-				keys[act].console[page] = newKey
-			else
-				keys[act].upper[page] = NS.improvedGetBindingText(key)
-				keys[act].lower[page] = NS.string_lower(keys[act].upper[page])
-			end
-		end
-
-		save(action)
-
-		-- If it's a spell, also store it under the base ID
-		if aType == "spell" then
-			local spellNum = NS.tonumber(action)
-			if spellNum then
-				local baseID = NS.FindBaseSpellByID(spellNum)
-				if baseID and baseID ~= spellNum then
-					save(NS.tostring(baseID))
-				end
-				local displayID = NS.GetDisplaySpellID(spellNum)
-				if displayID and displayID ~= spellNum then
-					save(NS.tostring(displayID))
-				end
-			end
+		local displayID = NS.GetDisplaySpellID(spellNum)
+		if displayID and displayID ~= spellNum then
+			SaveKeybind(keys, NS.tostring(displayID), page, text)
 		end
 	end
 end
 
-function NS.ReadKeybindings(event)
-	local keys = NS.Hotkeys
+-- Bumped on every rebuild so holders of derived text (the main button's cached
+-- hotkey) know to re-resolve it even when their spell did not change.
+NS.KeybindGeneration = 0
 
-	for _, v in NS.pairs(keys) do
-		NS.wipe(v.console)
-		NS.wipe(v.upper)
-		NS.wipe(v.lower)
-	end
+function NS.ReadKeybindings()
+	NS.KeybindGeneration = NS.KeybindGeneration + 1
+	-- Full wipe, not per-entry: entries for spells that left the bars must not linger.
+	NS.wipe(NS.Hotkeys)
 	NS.wipe(NS.KeybindCache)
 	NS.wipe(NS.ActionSlotCache)
 	NS.wipe(NS.SpellVariantCache)
@@ -240,7 +234,7 @@ function NS.ReadKeybindings(event)
 					local binding = btn.bindstring or btn.keyBoundTarget or ("CLICK " .. btn:GetName() .. ":LeftButton")
 					if i > 6 then
 						local bar = NS._G["ElvUI_Bar" .. i]
-						if not bar or not bar.db.enabled then
+						if not bar or not bar.db or not bar.db.enabled then
 							binding = "ACTIONBUTTON" .. b
 						end
 					end
@@ -249,9 +243,10 @@ function NS.ReadKeybindings(event)
 					if action and NS.type(action) == "number" then
 						slotsUsed[action] = true
 						local key = NS.GetBindingKey(binding)
-						local aType, id = NS.GetActionInfo(action)
+						-- subType carries "assistedcombat" and the macro "spell" marker.
+						local aType, id, subType = NS.GetActionInfo(action)
 						if key and aType then
-							NS.StoreKeybindInfo(i, key, aType, id)
+							NS.StoreKeybindInfo(i, key, aType, id, subType)
 						end
 					end
 				end
@@ -260,64 +255,12 @@ function NS.ReadKeybindings(event)
 	end
 
 	-- Default Action Bar fallbacks
-	for i = 1, 12 do
-		if not slotsUsed[i] then
-			NS.StoreKeybindInfo(1, NS.GetBindingKey("ACTIONBUTTON" .. i), NS.GetActionInfo(i))
-		end
-	end
-
-	for i = 13, 24 do
-		if not slotsUsed[i] then
-			NS.StoreKeybindInfo(2, NS.GetBindingKey("ACTIONBUTTON" .. i - 12), NS.GetActionInfo(i))
-		end
-	end
-
-	for i = 25, 36 do
-		if not slotsUsed[i] then
-			NS.StoreKeybindInfo(3, NS.GetBindingKey("MULTIACTIONBAR3BUTTON" .. i - 24), NS.GetActionInfo(i))
-		end
-	end
-
-	for i = 37, 48 do
-		if not slotsUsed[i] then
-			NS.StoreKeybindInfo(4, NS.GetBindingKey("MULTIACTIONBAR4BUTTON" .. i - 36), NS.GetActionInfo(i))
-		end
-	end
-
-	for i = 49, 60 do
-		if not slotsUsed[i] then
-			NS.StoreKeybindInfo(5, NS.GetBindingKey("MULTIACTIONBAR2BUTTON" .. i - 48), NS.GetActionInfo(i))
-		end
-	end
-
-	for i = 61, 72 do
-		if not slotsUsed[i] then
-			NS.StoreKeybindInfo(6, NS.GetBindingKey("MULTIACTIONBAR1BUTTON" .. i - 60), NS.GetActionInfo(i))
-		end
-	end
-
-	for i = 73, 144 do
-		if not slotsUsed[i] then
-			NS.StoreKeybindInfo(7 + math_floor((i - 73) / 12), NS.GetBindingKey("ACTIONBUTTON" .. 1 + (i - 73) % 12), NS.GetActionInfo(i))
-			slotsUsed[i] = true
-		end
-	end
-
-	for i = 145, 156 do
-		if not slotsUsed[i] then
-			NS.StoreKeybindInfo(13, NS.GetBindingKey("MULTIACTIONBAR5BUTTON" .. i - 144), NS.GetActionInfo(i))
-		end
-	end
-
-	for i = 157, 168 do
-		if not slotsUsed[i] then
-			NS.StoreKeybindInfo(14, NS.GetBindingKey("MULTIACTIONBAR6BUTTON" .. i - 156), NS.GetActionInfo(i))
-		end
-	end
-
-	for i = 169, 180 do
-		if not slotsUsed[i] then
-			NS.StoreKeybindInfo(15, NS.GetBindingKey("MULTIACTIONBAR7BUTTON" .. i - 168), NS.GetActionInfo(i))
+	for slot = 1, 180 do
+		if not slotsUsed[slot] then
+			local bindName, page = NS.SlotBindingName(slot)
+			if bindName then
+				NS.StoreKeybindInfo(page, NS.GetBindingKey(bindName), NS.GetActionInfo(slot))
+			end
 		end
 	end
 
@@ -335,63 +278,80 @@ function NS.ReadKeybindings(event)
 	end
 end
 
--- Returns the best keybind text for an action entry. Upper-case abbreviations
--- are always used (the "display" / "console" parameter path was dead code,
--- every caller passes one argument, and has been removed for clarity).
+-- Returns the best keybind text for an action entry, walking the bar pages in the
+-- priority order for the current form/stealth state.
 --
 -- Bar priority order: Druid and Rogue form/stealth bar ordering is resolved via
 -- GetShapeshiftFormID() (returns the stable form spell/type ID) so form
 -- detection is correct regardless of which shapeshift button slot the form
 -- occupies. Blizzard's own Midnight constants confirm:
---   DRUID_CAT_FORM = 1, DRUID_TRAVEL_FORM = 3, DRUID_BEAR_FORM = 5
+--   DRUID_CAT_FORM = 1, DRUID_BEAR_FORM = 5
+local function ActiveBarOrder()
+	local _, class = NS.UnitClass("player")
+	if class == "DRUID" then
+		local formID = GetShapeshiftFormID and GetShapeshiftFormID() or 0
+		if formID == (NS._G.DRUID_CAT_FORM or 1) then
+			return IsStealthed() and NS.BarOrder.DRUID_PROWL or NS.BarOrder.DRUID_CAT
+		elseif formID == (NS._G.DRUID_BEAR_FORM or 5) then
+			return NS.BarOrder.DRUID_BEAR
+		end
+	elseif class == "ROGUE" and IsStealthed() then
+		return NS.BarOrder.ROGUE_STEALTH
+	end
+	return NS.BarOrder.DEFAULT
+end
+
 function NS.GetBindingForAction(key)
 	if not key then
 		return ""
 	end
-
-	key = NS.tostring(key)
-
-	local hotkey = NS.Hotkeys[key]
-	if not hotkey then
+	local pages = NS.Hotkeys[NS.tostring(key)]
+	if not pages then
 		return ""
 	end
-
-	local db    = hotkey.upper
-	local order = NS.BarOrder["DEFAULT"]
-
-	local _, class = NS.UnitClass("player")
-	if class == "DRUID" then
-		-- Use GetShapeshiftFormID for stable form detection (returns form spell/type
-		-- ID, not the shapeshift button slot index that GetShapeshiftForm returns).
-		local formID = NS._G.GetShapeshiftFormID and NS._G.GetShapeshiftFormID() or 0
-		local CAT    = NS._G.DRUID_CAT_FORM    or 1
-		local TRAVEL = NS._G.DRUID_TRAVEL_FORM  or 3
-		local BEAR   = NS._G.DRUID_BEAR_FORM    or 5
-
-		if formID == CAT then
-			order = NS._G.IsStealthed() and NS.BarOrder["DRUID_PROWL"] or NS.BarOrder["DRUID_CAT"]
-		elseif formID == BEAR then
-			order = NS.BarOrder["DRUID_BEAR"]
-		elseif formID == TRAVEL then
-			order = NS.BarOrder["DEFAULT"]  -- Travel uses the same bar as the main bar
-		else
-			-- Moonkin, Tree of Life, or any future form: default bar order.
-			order = NS.BarOrder["DEFAULT"]
-		end
-	elseif class == "ROGUE" then
-		if NS._G.IsStealthed() then
-			order = NS.BarOrder["ROGUE_STEALTH"]
-		end
-	end
-
-	for _, n in NS.ipairs(order) do
-		local out = db[n]
+	local order = ActiveBarOrder()
+	for i = 1, #order do
+		local out = pages[order[i]]
 		if out and out ~= "" then
 			return out
 		end
 	end
-
 	return ""
+end
+
+-- Binding command and bar page for a default action slot (1-180), or nil.
+-- Slot ranges follow Blizzard's bar layout: 1-12 main page, 13-24 page two,
+-- 25-72 the four classic MultiBars, 73-144 bonus/stance pages that reuse the
+-- ACTIONBUTTON binds, 145-180 MultiBars 5-7.
+local MULTIBAR_RANGES = {
+	{ first = 25, last = 36, bind = "MULTIACTIONBAR3BUTTON", page = 3 },
+	{ first = 37, last = 48, bind = "MULTIACTIONBAR4BUTTON", page = 4 },
+	{ first = 49, last = 60, bind = "MULTIACTIONBAR2BUTTON", page = 5 },
+	{ first = 61, last = 72, bind = "MULTIACTIONBAR1BUTTON", page = 6 },
+	{ first = 145, last = 156, bind = "MULTIACTIONBAR5BUTTON", page = 13 },
+	{ first = 157, last = 168, bind = "MULTIACTIONBAR6BUTTON", page = 14 },
+	{ first = 169, last = 180, bind = "MULTIACTIONBAR7BUTTON", page = 15 },
+}
+
+function NS.SlotBindingName(slot)
+	if slot >= 1 and slot <= 12 then
+		return "ACTIONBUTTON" .. slot, 1
+	elseif slot <= 24 then
+		return "ACTIONBUTTON" .. (slot - 12), 2
+	elseif slot >= 73 and slot <= 144 then
+		return "ACTIONBUTTON" .. (1 + (slot - 73) % 12), 7 + math_floor((slot - 73) / 12)
+	end
+	for i = 1, #MULTIBAR_RANGES do
+		local r = MULTIBAR_RANGES[i]
+		if slot >= r.first and slot <= r.last then
+			return r.bind .. (slot - r.first + 1), r.page
+		end
+	end
+	return nil
+end
+
+local function HasText(text)
+	return text and text ~= ""
 end
 
 function NS.GetKeyBindForSpellID(identifier)
@@ -414,59 +374,41 @@ function NS.GetKeyBindForSpellID(identifier)
 	-- Instant lookup from the database. Try every spell variant that matters in
 	-- practice, the original ID, the base ID, and the current display or override ID.
 	-- This catches proc/form/talent transforms without scanning action bars.
-	local baseID = NS.FindBaseSpellByID(identifier) or identifier
+	local baseID = NS.FindBaseSpellByID and NS.FindBaseSpellByID(identifier) or identifier
 	local displayID = NS.GetDisplaySpellID(identifier)
+	local hasDisplay = displayID and displayID ~= identifier and displayID ~= baseID
 	local text = NS.GetBindingForAction(identifier)
-	if not text or text == "" then
+	if not HasText(text) then
 		text = NS.GetBindingForAction(baseID)
 	end
-	if (not text or text == "") and displayID and displayID ~= identifier and displayID ~= baseID then
+	if not HasText(text) and hasDisplay then
 		text = NS.GetBindingForAction(displayID)
 	end
 
-	-- Fallback: Use Retail API to find the spell on bars if cache missed or empty
-	if (not text or text == "") and NS.C_ActionBar_FindSpellActionButtons then
-		local slots = NS.C_ActionBar_FindSpellActionButtons(identifier)
+	-- Fallback: ask the client which slots hold the spell and read their binds.
+	if not HasText(text) and NS.C_ActionBar_FindSpellActionButtons then
+		local find = NS.C_ActionBar_FindSpellActionButtons
+		local slots = find(identifier)
 		if not slots or #slots == 0 then
-			slots = NS.C_ActionBar_FindSpellActionButtons(baseID)
+			slots = find(baseID)
 		end
-		if (not slots or #slots == 0) and displayID and displayID ~= identifier and displayID ~= baseID then
-			slots = NS.C_ActionBar_FindSpellActionButtons(displayID)
+		if (not slots or #slots == 0) and hasDisplay then
+			slots = find(displayID)
 		end
-
-		if slots and #slots > 0 then
-			for _, slot in NS.ipairs(slots) do
-				local bName
-				if slot <= 12 then
-					bName = "ACTIONBUTTON" .. slot
-				elseif slot <= 24 then
-					bName = "ACTIONBUTTON" .. (slot - 12)
-				elseif slot <= 36 then
-					bName = "MULTIACTIONBAR3BUTTON" .. (slot - 24)
-				elseif slot <= 48 then
-					bName = "MULTIACTIONBAR4BUTTON" .. (slot - 36)
-				elseif slot <= 60 then
-					bName = "MULTIACTIONBAR2BUTTON" .. (slot - 48)
-				elseif slot <= 72 then
-					bName = "MULTIACTIONBAR1BUTTON" .. (slot - 60)
-				elseif slot <= 144 then
-					bName = "ACTIONBUTTON" .. (1 + (slot - 73) % 12)
-				end
-
-				if bName then
-					local key = NS.GetBindingKey(bName)
-					if key and key ~= "" then
-						text = NS.improvedGetBindingText(key)
-						break
-					end
+		if slots then
+			for i = 1, #slots do
+				local bindName = NS.SlotBindingName(slots[i])
+				local key = bindName and NS.GetBindingKey(bindName)
+				if HasText(key) then
+					text = NS.improvedGetBindingText(key)
+					break
 				end
 			end
 		end
 	end
 
 	-- Store under the identifier (never nil, so cache hits are unambiguous).
-	cache[identifier] = text or ""
-	return cache[identifier]
+	text = text or ""
+	cache[identifier] = text
+	return text
 end
-
--- Keybind cache is wiped at the top of ReadKeybindings, no separate wipe function needed.

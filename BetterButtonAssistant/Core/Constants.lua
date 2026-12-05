@@ -1,17 +1,12 @@
 -- BetterAssistant Namespace
 local _, NS = ...
-local _, buildNumber, _, buildVersion = GetBuildInfo()
-NS.IS_MIDNIGHT = buildVersion >= 120000
 
 -- Branded addon title for UI (settings tree, chat, etc.). Matches ## Title in .toc.
 NS.ADDON_DISPLAY_NAME = "|cff4e84b1Better|r |cff4e84b1B|cff628db1u|cff7596b1t|cff899eb0t|cff9ca7b0o|cffb0b0b0n|r |cffb0b0b0Assistant|r"
 
--- Build 66562 (2026-03-24): Cooldown:SetCooldown no longer accepts secret
--- start/duration from tainted (addon) code, so the old passthrough hides the swipe
--- in combat. Blizzard's DurationObject cooldown APIs render the swipe secret-safely
--- instead. Gate on build number AND the API's existence so we degrade cleanly on
--- any client that predates it (falls back to the legacy SetCooldown path).
-NS.IS_DURATION_COOLDOWNS = NS.IS_MIDNIGHT and (tonumber(buildNumber) or 0) >= 66562 and C_ActionBar ~= nil and C_ActionBar.GetActionCooldownDuration ~= nil
+-- The .toc targets Interface 120107 only. Cooldown:SetCooldown rejects secret
+-- start/duration from tainted (addon) code, so every cooldown swipe in this addon
+-- goes through DurationObjects and SetCooldownFromDurationObject instead.
 
 -- ---------------------------------------------------------------------
 -- Global caching (performance)
@@ -23,7 +18,6 @@ NS.type = type
 NS.tonumber = tonumber
 NS.pcall = pcall
 NS.math_floor = math.floor
-NS.math_ceil = math.ceil
 NS.string_lower = string.lower
 NS.tostring = tostring
 NS.wipe = wipe
@@ -31,21 +25,20 @@ NS.wipe = wipe
 -- on pre-Midnight clients (and isn't in the static API set), nil there is fine,
 -- every `issecretvalue and ...` guard becomes a no-op on clients without Secrets.
 NS.issecretvalue = rawget(_G, "issecretvalue")
-NS.RunNextFrame = rawget(_G, "RunNextFrame")
 
 -- WoW API locals
 NS.CreateFrame = CreateFrame
 NS.UIParent = UIParent
 NS.InCombatLockdown = InCombatLockdown
 NS.GetActionInfo = GetActionInfo
-NS.GetActionCooldown = GetActionCooldown
 NS.GetBindingKey = GetBindingKey
 NS.UnitInVehicle = UnitInVehicle
 NS.UnitAffectingCombat = UnitAffectingCombat
-NS.FindBaseSpellByID = FindBaseSpellByID
-NS.FindSpellOverrideByID = FindSpellOverrideByID
-NS.GetMacroSpell = GetMacroSpell
-NS.GetMacroItem = GetMacroItem
+-- The bare FindBaseSpellByID / FindSpellOverrideByID / IsSpellKnown / IsPlayerSpell /
+-- GetActionCooldown globals are Blizzard_Deprecated* wrappers. They only exist while
+-- the loadDeprecationFallbacks CVar is on, so call the C_ functions they wrap.
+NS.FindBaseSpellByID = C_SpellBook and C_SpellBook.FindBaseSpellByID
+NS.FindSpellOverrideByID = C_SpellBook and C_SpellBook.FindSpellOverrideByID
 
 NS.C_Timer_NewTicker = C_Timer and C_Timer.NewTicker
 NS.C_Timer_After = C_Timer and C_Timer.After
@@ -53,15 +46,16 @@ NS.C_AddOns_IsAddOnLoaded = C_AddOns and C_AddOns.IsAddOnLoaded
 NS.C_ActionBar_FindSpellActionButtons = C_ActionBar and C_ActionBar.FindSpellActionButtons
 NS.C_AssistedCombat_GetNextCastSpell = C_AssistedCombat and C_AssistedCombat.GetNextCastSpell
 NS.C_AssistedCombat_GetRotationSpells = C_AssistedCombat and C_AssistedCombat.GetRotationSpells
+NS.C_SpellActivationOverlay_IsSpellOverlayed = C_SpellActivationOverlay and C_SpellActivationOverlay.IsSpellOverlayed
 NS.C_AssistedCombat_GetActionSpell = C_AssistedCombat and C_AssistedCombat.GetActionSpell
 NS.C_AssistedCombat_IsAvailable = C_AssistedCombat and C_AssistedCombat.IsAvailable
 NS.C_Spell_GetSpellTexture = C_Spell and C_Spell.GetSpellTexture
-NS.C_Spell_IsExternalDefensive = C_Spell and C_Spell.IsExternalDefensive
 NS.C_Spell_GetSpellCooldown = C_Spell and C_Spell.GetSpellCooldown
 -- Midnight (12.0, build 66562+) secret-safe cooldown swipe. The *Duration variants
 -- return a DurationObject that Cooldown:SetCooldownFromDurationObject renders without
--- the addon ever reading the (secret) start/duration numbers. GetActionCooldown is
--- the struct form (has a NeverSecret .isActive) used to gate the swipe on/off.
+-- the addon ever reading the (secret) start/duration numbers. C_ActionBar.GetActionCooldown
+-- and C_Spell.GetSpellCooldown return SpellCooldownInfo, whose isActive field is
+-- NeverSecret, so it gates the swipe on/off.
 NS.C_ActionBar_GetActionCooldown = C_ActionBar and C_ActionBar.GetActionCooldown
 NS.C_ActionBar_GetActionCooldownDuration = C_ActionBar and C_ActionBar.GetActionCooldownDuration
 NS.C_Spell_GetOverrideSpell = C_Spell and C_Spell.GetOverrideSpell
@@ -106,6 +100,8 @@ NS.C_NamePlate = C_NamePlate
 NS.C_UnitAuras = C_UnitAuras
 NS.C_CurveUtil = C_CurveUtil
 NS.CreateColor = CreateColor
+-- 12.1.x: tainted reads of a secret aura raise an error, so the soothe scan asks first.
+NS.C_Secrets_ShouldUnitAuraIndexBeSecret = C_Secrets and C_Secrets.ShouldUnitAuraIndexBeSecret
 
 -- Range module (item-distance estimate). Item info/load are static data, item
 -- range checks against a unit can be secret in combat (guarded at the call site).
@@ -167,11 +163,9 @@ NS.IsMouseButtonDown = IsMouseButtonDown
 NS.GetCurrentKeyBoardFocus = GetCurrentKeyBoardFocus
 
 -- "Does the player have this spell" gate for the curated defensive and gap-closer
--- lists. IsSpellKnown alone is too strict (it misses a lot of talent-granted actives),
--- so we also fall back to IsPlayerSpell and the spellbook. Form-independent, unlike
+-- lists (see NS.PlayerKnowsSpell in Data/SpellInfo.lua). Form-independent, unlike
 -- IsSpellAvailable which rejects a known-but-not-instantly-castable spell.
-NS.IsSpellKnown = IsSpellKnown
-NS.IsPlayerSpell = IsPlayerSpell
+NS.C_SpellBook_IsSpellKnown = C_SpellBook and C_SpellBook.IsSpellKnown
 
 -- Tooltip on hover, and optional Masque skinning.
 NS.GameTooltip = GameTooltip
@@ -397,8 +391,8 @@ NS.defaults = {
 	colorUnusable = { 0.4, 0.4, 0.4 }, -- otherwise unusable
 }
 
--- Harvested keybind database: NS.Hotkeys[action] = { upper, lower, console } keyed
--- by the spell ID string the suggestion is looked up under (see Functions.lua).
+-- Harvested keybind database: NS.Hotkeys[action][barPage] = display text, keyed
+-- by the spell ID string the suggestion is looked up under (see Data/Keybinds.lua).
 NS.Hotkeys = {}
 
 -- Bar priority orders for keybind lookup. When a spell's keybind is found on

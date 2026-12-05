@@ -27,13 +27,10 @@ local _, NS = ...
 local Companions = {}
 NS.Companions = Companions
 
-local string_format = string.format
-
 local primaries = {}
 local groups = {}
 local posts = {}
 local sigFns = {}
-local lastLayoutSig
 
 function Companions.RegisterPrimary(fn)
 	primaries[#primaries + 1] = fn
@@ -190,34 +187,54 @@ end
 -- The signature captures everything that can move an anchor: global bits here,
 -- per-feature bits from the registered sig fns (shown-frame counts, positions,
 -- sizes). Comparing it per tick keeps the actual relayout off the hot path.
-local sigParts = {}
-local function ComputeLayoutSig()
-	if not NS.frame or not NS.db then
-		return ""
-	end
-	NS.wipe(sigParts)
-	sigParts[1] = string_format("%d", NS.db.buttonSize or 80)
-	for g = 1, #groups do
-		local spec = groups[g]
-		local shown = 0
-		local frames = spec.frames()
-		if frames and spec.enabled() then
-			for i = 1, #frames do
-				if frames[i]:IsShown() then
-					shown = shown + 1
+-- Kept as two flat value arrays compared in place, so the per-tick check
+-- allocates nothing (it used to build a format string and a concat every tick).
+local sigCur, sigPrev = {}, {}
+local sigCount, sigPrevCount = 0, -1
+
+local function PushSig(v)
+	sigCount = sigCount + 1
+	sigCur[sigCount] = v
+end
+
+-- Fills sigCur. Returns true when it differs from the last accepted signature.
+local function LayoutSigChanged()
+	sigCount = 0
+	if NS.frame and NS.db then
+		PushSig(NS.db.buttonSize or 80)
+		for g = 1, #groups do
+			local spec = groups[g]
+			local shown = 0
+			local frames = spec.frames()
+			if frames and spec.enabled() then
+				for i = 1, #frames do
+					if frames[i]:IsShown() then
+						shown = shown + 1
+					end
 				end
 			end
+			PushSig(shown)
+			PushSig(spec.position())
+			PushSig(spec.size())
+			PushSig(spec.gap())
 		end
-		sigParts[#sigParts + 1] = string_format("%d:%s:%d:%d", shown, spec.position(), spec.size(), spec.gap())
+		for i = 1, #sigFns do
+			PushSig(sigFns[i]())
+		end
 	end
-	for i = 1, #sigFns do
-		sigParts[#sigParts + 1] = NS.tostring(sigFns[i]())
+	if sigCount ~= sigPrevCount then
+		return true
 	end
-	return table.concat(sigParts, "|")
+	for i = 1, sigCount do
+		if sigCur[i] ~= sigPrev[i] then
+			return true
+		end
+	end
+	return false
 end
 
 function Companions.InvalidateLayout()
-	lastLayoutSig = nil
+	sigPrevCount = -1
 end
 -- Legacy name used by Config.lua and the feature code.
 NS.InvalidateCompanionLayout = Companions.InvalidateLayout
@@ -237,11 +254,12 @@ function NS.RelayoutCompanionAnchors()
 end
 
 function NS.RelayoutCompanionAnchorsIfNeeded()
-	local sig = ComputeLayoutSig()
-	if sig == lastLayoutSig then
+	if not LayoutSigChanged() then
 		return
 	end
-	lastLayoutSig = sig
+	-- Accept the new signature: swap buffers so the next tick compares against it.
+	sigCur, sigPrev = sigPrev, sigCur
+	sigPrevCount = sigCount
 	NS.RelayoutCompanionAnchors()
 end
 

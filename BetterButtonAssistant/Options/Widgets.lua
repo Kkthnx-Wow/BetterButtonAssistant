@@ -6,8 +6,7 @@ local _, NS = ...
 -- First options file to load, creates the NS.Options table the other
 -- options files attach to. Hand-built controls for the Advanced canvas:
 -- edit boxes, spell inputs with cursor drag-and-drop, and the reusable
--- spell/item list editor (used for range list, defensives, gap closers,
--- and the trinket blacklist).
+-- spell list editor (used for range list, defensives and gap closers).
 -- ---------------------------------------------------------------------
 
 local O = {}
@@ -144,49 +143,30 @@ local function UpdateSpellInputDisplay(widget, spellID)
 	end
 end
 
--- Reads a spell or item off the cursor and hands its ID to onDropped.
+-- Reads a spell off the cursor and hands its ID to onDropped.
 -- GetCursorInfo for a spell returns "spell", spellIndex, bookType, spellID.
--- GetCursorInfo for an item returns "item", itemID, itemLink.
-local function HandleCursorDrop(onDropped, isItem)
-	if not GetCursorInfo then
-		return false
-	end
-	local kind, arg2, _, arg4 = GetCursorInfo()
-	if isItem then
-		if kind == "item" and arg2 then
-			if ClearCursor then
-				ClearCursor()
-			end
-			onDropped(math_floor(NS.tonumber(arg2) or 0))
-			return true
-		end
-	else
-		if kind == "spell" and arg4 then
-			if ClearCursor then
-				ClearCursor()
-			end
-			onDropped(math_floor(NS.tonumber(arg4) or 0))
-			return true
-		end
+-- The cursor is left alone: a spell picked up off an action bar is already
+-- gone from its slot, clearing the cursor would delete it.
+local function HandleCursorDrop(onDropped)
+	local kind, _, _, spellID = GetCursorInfo()
+	if kind == "spell" and spellID then
+		onDropped(math_floor(NS.tonumber(spellID) or 0))
+		return true
 	end
 	return false
 end
 
--- Makes a frame a drop target for spells or items.
-local function AddDropTarget(frame, onDropped, isItem, alsoMouseUp)
+-- Makes a frame a drop target for spells.
+local function AddSpellDropTarget(frame, onDropped, alsoMouseUp)
 	frame:EnableMouse(true)
 	frame:SetScript("OnReceiveDrag", function()
-		HandleCursorDrop(onDropped, isItem)
+		HandleCursorDrop(onDropped)
 	end)
 	if alsoMouseUp then
 		frame:HookScript("OnMouseUp", function()
-			HandleCursorDrop(onDropped, isItem)
+			HandleCursorDrop(onDropped)
 		end)
 	end
-end
-
-local function AddSpellDropTarget(frame, onSpell, alsoMouseUp)
-	return AddDropTarget(frame, onSpell, false, alsoMouseUp)
 end
 
 local function CreateSpellInput(parent, width, onApply)
@@ -272,7 +252,7 @@ local function CreateSpellRow(parent, editor, index)
 	return row
 end
 
-local function CreateSpellListEditor(parent, width, specField, invalidateFn, emptyHint, configGetter, validateFn, isItem)
+local function CreateSpellListEditor(parent, width, specField, invalidateFn, emptyHint, configGetter, validateFn)
 	specField = specField or "spellRangeList"
 	invalidateFn = invalidateFn or InvalidateRangeList
 	emptyHint = emptyHint or "Empty: uses the suggested spell. Drag a spell here to add one."
@@ -343,11 +323,7 @@ local function CreateSpellListEditor(parent, width, specField, invalidateFn, emp
 			row.spellID = id
 			row.text:SetText(text)
 			if valid then
-				if text:find("not flagged as defensive", 1, true) then
-					row.text:SetTextColor(1, 0.75, 0.3)
-				else
-					row.text:SetTextColor(1, 1, 1)
-				end
+				row.text:SetTextColor(1, 1, 1)
 			else
 				row.text:SetTextColor(1, 0.45, 0.45)
 			end
@@ -368,8 +344,7 @@ local function CreateSpellListEditor(parent, width, specField, invalidateFn, emp
 		elseif #ids == 0 then
 			SetRangeEditorStatus(self, emptyHint, 0.65, 0.65, 0.65)
 		else
-			local unitText = isItem and "item(s)" or "spell(s)"
-			SetRangeEditorStatus(self, #ids .. " " .. unitText .. " configured.", 0.4, 1, 0.4)
+			SetRangeEditorStatus(self, #ids .. " spell(s) configured.", 0.4, 1, 0.4)
 		end
 		if self.canvas then
 			UpdateAdvancedContentHeight(self.canvas)
@@ -417,8 +392,7 @@ local function CreateSpellListEditor(parent, width, specField, invalidateFn, emp
 	function editor:AddFromInput()
 		local ids, invalid = ParseSpellList(self.addBox:GetText())
 		if #ids == 0 then
-			local dragText = isItem and "item" or "spell"
-			SetRangeEditorStatus(self, "Enter " .. dragText .. " IDs, or drag an " .. dragText .. " here.", 1, 0.45, 0.45)
+			SetRangeEditorStatus(self, "Enter spell IDs, or drag a spell here.", 1, 0.45, 0.45)
 			return
 		end
 
@@ -438,8 +412,7 @@ local function CreateSpellListEditor(parent, width, specField, invalidateFn, emp
 			local _, text = validateFn(id)
 			SetRangeEditorStatus(self, "Added " .. (text or id) .. ".", 0.4, 1, 0.4)
 		else
-			local labelText = isItem and "item" or "spell"
-			SetRangeEditorStatus(self, "That " .. labelText .. " is already in the list.", 1, 0.65, 0.25)
+			SetRangeEditorStatus(self, "That spell is already in the list.", 1, 0.65, 0.25)
 		end
 	end
 
@@ -461,14 +434,14 @@ local function CreateSpellListEditor(parent, width, specField, invalidateFn, emp
 		O.RefreshAdvancedCanvas(self.canvas)
 	end
 
-	-- Drag a spell or item from the spellbook/action bars onto any part of the editor to add it.
+	-- Drag a spell from the spellbook or action bars onto any part of the editor to add it.
 	local function OnDropped(id)
 		editor:AddDroppedSpell(id)
 	end
-	AddDropTarget(editor, OnDropped, isItem, true)
-	AddDropTarget(editor.scroll, OnDropped, isItem, true)
-	AddDropTarget(editor.content, OnDropped, isItem, true)
-	AddDropTarget(editor.addBox, OnDropped, isItem)
+	AddSpellDropTarget(editor, OnDropped, true)
+	AddSpellDropTarget(editor.scroll, OnDropped, true)
+	AddSpellDropTarget(editor.content, OnDropped, true)
+	AddSpellDropTarget(editor.addBox, OnDropped)
 
 	return editor
 end

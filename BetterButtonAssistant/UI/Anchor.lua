@@ -82,7 +82,8 @@ frame:SetScript("OnEnter", function(self)
 		return
 	end
 	local b = self.button
-	if not b or not b.spellID then
+	-- The unlocked drag placeholder has no spell to describe.
+	if not b or not b.spellID or b.spellID == "placeholder" then
 		return
 	end
 	local tip = NS.GameTooltip
@@ -112,6 +113,13 @@ function NS.UpdateMouseState()
 	end
 	local wantMouse = (not NS.db.locked) or NS.db.showTooltip
 	f:EnableMouse(wantMouse and true or false)
+	local companions = NS.CompanionMouseFrames
+	if companions then
+		local companionMouse = NS.CompanionWantsMouse()
+		for i = 1, #companions do
+			companions[i]:EnableMouse(companionMouse)
+		end
+	end
 end
 
 -- ---------------------------------------------------------------------
@@ -133,39 +141,45 @@ local function IsEffectivelyMounted()
 	return false
 end
 
+-- File level so UpdateVisibility (bound to frequent UNIT_FLAGS) builds no closure.
+local function HideFrame(f)
+	f:Hide()
+	NS.Ticker.Stop()
+	if NS.UpdateCooldownEventRegistration then
+		NS.UpdateCooldownEventRegistration()
+	end
+end
+
 function NS.UpdateVisibility()
 	local f = NS.frame
 	if not f then
 		return
 	end
 
-	local function HideFrame()
-		f:Hide()
-		NS.Ticker.Stop()
-		if NS.UpdateCooldownEventRegistration then
-			NS.UpdateCooldownEventRegistration()
-		end
-	end
-
 	if not NS.db.enabled then
-		HideFrame()
+		HideFrame(f)
 		return
 	end
 
 	local inCombat = NS.UnitAffectingCombat("player")
 	local inVehicle = NS.UnitInVehicle("player")
+	-- Edit Mode's selection overlay is a child of the button, so the button must
+	-- stay shown while editing or it can't be found or moved.
+	local LEM = NS.LibEditMode
+	local editing = LEM and LEM:IsInEditMode()
+	local applyRules = NS.db.locked and not editing
 
-	-- Ignore visibility conditions when unlocked so the user can see and place the button.
-	if NS.db.locked then
+	-- Ignore visibility conditions when unlocked or editing so the user can see and place the button.
+	if applyRules then
 		-- Hide in Vehicle check
 		if inVehicle and NS.db.hideInVehicle then
-			HideFrame()
+			HideFrame(f)
 			return
 		end
 
 		-- Hide while mounted (druid Travel/Flight Form counts as mounted travel).
 		if NS.db.hideWhenMounted and IsEffectivelyMounted() then
-			HideFrame()
+			HideFrame(f)
 			return
 		end
 
@@ -173,17 +187,17 @@ function NS.UpdateVisibility()
 		local showWhen = NS.db.showWhen or "Always"
 		if showWhen == "InCombat" then
 			if not inCombat then
-				HideFrame()
+				HideFrame(f)
 				return
 			end
 		elseif showWhen == "HasTarget" then
 			if not UnitExists("target") then
-				HideFrame()
+				HideFrame(f)
 				return
 			end
 		elseif showWhen == "TargetInCombat" then
 			if not (UnitExists("target") and NS.UnitAffectingCombat("target")) then
-				HideFrame()
+				HideFrame(f)
 				return
 			end
 		end
@@ -191,7 +205,7 @@ function NS.UpdateVisibility()
 
 	-- Apply Alpha (force 1.0 when unlocked so it's clearly visible)
 	local targetAlpha = 1.0
-	if NS.db.locked then
+	if applyRules then
 		targetAlpha = inCombat and NS.db.alphaCombat or NS.db.alphaOOC
 	end
 	f:SetAlpha(targetAlpha)
@@ -200,7 +214,7 @@ function NS.UpdateVisibility()
 	f:Show()
 
 	-- Check for availability to start/stop ticker
-	if not NS.db.locked or NS.IsAssistedCombatAvailable() then
+	if not applyRules or NS.IsAssistedCombatAvailable() then
 		NS.Ticker.Start()
 	else
 		NS.Ticker.Stop()

@@ -3,13 +3,11 @@ local _, NS = ...
 -- ---------------------------------------------------------------------
 -- Client compatibility / safety guards
 --
--- Home of the Midnight (12.0) secret-value guard helpers and the pcall
--- wrappers around Assisted Combat APIs. Phase B adds the probe-once
--- capability flags (NS.Caps.*) plus SafeSetCooldown/SetAlphaFromBoolean
--- extracted from the main file.
+-- Midnight (12.0) secret-value guard helpers and the pcall wrapper around
+-- the Assisted Combat APIs.
 -- ---------------------------------------------------------------------
 
--- Midnight (12.0) secret-value detector, nil on pre-Midnight clients (no-op guard).
+-- Midnight (12.0) secret-value detector.
 local issecretvalue = NS.issecretvalue
 
 function NS.SafeCallAssisted(fn, arg)
@@ -30,11 +28,8 @@ end
 
 function NS.IsAssistedCombatAvailable()
 	if NS.C_AssistedCombat_IsAvailable then
-		return NS.C_AssistedCombat_IsAvailable()
+		return (NS.C_AssistedCombat_IsAvailable())
 	end
-	-- Fallback for pre-12.0.0 (TWW/Live)
-	-- We can't easily check 'availability' without specific spec checks,
-	-- so we just assume it's available if the API exists.
 	return NS.C_AssistedCombat_GetNextCastSpell ~= nil
 end
 

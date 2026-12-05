@@ -18,12 +18,13 @@ local UnitExists = NS.UnitExists
 local UnitCanAttack = NS.UnitCanAttack
 local UnitCastingInfo = NS.UnitCastingInfo
 local UnitChannelInfo = NS.UnitChannelInfo
-local C_SpellBook_IsSpellInSpellBook = NS.C_SpellBook_IsSpellInSpellBook
+local IsSpellInPlayerBook = NS.IsSpellInPlayerBook
 local C_Spell_GetOverrideSpell = NS.C_Spell_GetOverrideSpell
 local C_Spell_GetSpellTexture = NS.C_Spell_GetSpellTexture
 local C_Spell_IsSpellInRange = NS.C_Spell_IsSpellInRange
 local C_UnitAuras = NS.C_UnitAuras
 local C_CurveUtil = NS.C_CurveUtil
+local ShouldUnitAuraIndexBeSecret = NS.C_Secrets_ShouldUnitAuraIndexBeSecret
 local CreateColor = NS.CreateColor
 local INTERRUPT_SPELLS = NS.INTERRUPT_SPELLS
 local SOOTHE_SPELLS = NS.SOOTHE_SPELLS
@@ -52,15 +53,26 @@ local sootheSpellID
 local sootheSelectorCurve -- DispelType-9 step curve, or false if unavailable
 
 -- =====================================================================
--- Interrupt indicator  (MODULE: Companions, Modules/Companions.lua)
+-- Interrupt indicator
 -- =====================================================================
 local INTERRUPT_DIM = 0.25 -- nothing to kick / out of range / on cooldown-ish
 local INTERRUPT_ON_CD = 0.5 -- castable target but our interrupt is down
 local INTERRUPT_READY = 1.0 -- kick it now
 
--- Forward decl: UpdateSoothe (above) and interrupt tooltip need this at runtime;
--- Lua 5.1 would otherwise bind a global nil if we only define it later.
+-- Forward declaration: the tooltip and UpdateSoothe call it, it is assigned below.
 local ActiveInterruptUnit
+
+-- Resolves a spell to its active override (talented or proc variant). onlyKnown is
+-- false so an override granted by a passive still resolves.
+local function ResolveSpellOverride(spellID)
+	if C_Spell_GetOverrideSpell then
+		local ov = C_Spell_GetOverrideSpell(spellID, 0, false)
+		if ov and not (issecretvalue and issecretvalue(ov)) and ov ~= 0 then
+			return ov
+		end
+	end
+	return spellID
+end
 
 local function EnsureInterruptFrame()
 	if interruptFrame then
@@ -85,28 +97,10 @@ local function EnsureInterruptFrame()
 			return name or ("Interrupt (spell " .. interruptSpellID .. ")")
 		end,
 		function()
-			-- NOTE: cannot call ActiveInterruptUnit() here, it is declared
-			-- later in the file, so Lua 5.1 resolves it as a global (nil).
-			-- Inline the essential watch-unit resolution directly instead.
-			local setting = (NS.db and NS.db.interruptUnit) or "target"
-			local unit
-			if setting == "auto" then
-				if interruptCastMode.focus and UnitExists("focus") then
-					unit = "focus"
-				elseif interruptCastMode.target and UnitExists("target") then
-					unit = "target"
-				elseif UnitExists("focus") then
-					unit = "focus"
-				else
-					unit = "target"
-				end
-			else
-				unit = setting
-			end
-
+			local unit = ActiveInterruptUnit()
 			local castMode = interruptCastMode[unit]
-			local uName    = UnitExists(unit) and UnitName(unit)
-			if uName and NS.issecretvalue and NS.issecretvalue(uName) then
+			local uName = UnitExists(unit) and UnitName(unit)
+			if issecretvalue and issecretvalue(uName) then
 				uName = nil
 			end
 			local unitLabel = uName or unit
@@ -123,36 +117,20 @@ local function EnsureInterruptFrame()
 	return f
 end
 
+-- Set once a scan ran, so specs with no interrupt don't rescan every tick.
+-- RebuildKeybindings and the registration update call Detect directly to rescan.
+local interruptScanned, sootheScanned = false, false
+
 -- Picks the player's interrupt for the current spec: first known line in the table,
 -- resolved through its active override (talented variants). Player-owned data only.
 function NS.DetectInterruptSpell()
 	interruptSpellID = nil
-	if not C_SpellBook_IsSpellInSpellBook or not INTERRUPT_SPELLS then
-		return
-	end
-
-	local bank = Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player
+	interruptScanned = true
 	for i = 1, #INTERRUPT_SPELLS do
 		local id = INTERRUPT_SPELLS[i]
-		-- The API signature has varied across builds, try with the bank, then without.
-		local known
-		if bank ~= nil then
-			local ok, res = NS.pcall(C_SpellBook_IsSpellInSpellBook, id, bank)
-			known = ok and res
-		end
-		if known == nil then
-			local ok, res = NS.pcall(C_SpellBook_IsSpellInSpellBook, id)
-			known = ok and res
-		end
-
-		if known == true then
-			local resolved = id
-			if C_Spell_GetOverrideSpell then
-				local ok, ov = NS.pcall(C_Spell_GetOverrideSpell, id, 0, false)
-				if ok and ov and not (issecretvalue and issecretvalue(ov)) then
-					resolved = ov
-				end
-			end
+		-- PlayerKnowsSpell also checks the pet bank (warlock Spell Lock).
+		if NS.PlayerKnowsSpell(id) then
+			local resolved = ResolveSpellOverride(id)
 			interruptSpellID = resolved
 			local f = EnsureInterruptFrame()
 			if C_Spell_GetSpellTexture then
@@ -169,34 +147,6 @@ end
 -- kick dims/hides with no cast while soothe must show for enrage alone.
 -- Slot alphas are engine-secret, we never branch on "is enraged".
 -- ---------------------------------------------------------------------
-
-local function IsSpellInPlayerBook(spellID)
-	if not spellID or not C_SpellBook_IsSpellInSpellBook then
-		return false
-	end
-	local bank = Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player
-	local known
-	if bank ~= nil then
-		local ok, res = NS.pcall(C_SpellBook_IsSpellInSpellBook, spellID, bank)
-		known = ok and res
-	end
-	if known == nil then
-		local ok, res = NS.pcall(C_SpellBook_IsSpellInSpellBook, spellID)
-		known = ok and res
-	end
-	return known == true
-end
-
-local function ResolveSpellOverride(spellID)
-	local resolved = spellID
-	if C_Spell_GetOverrideSpell then
-		local ok, ov = NS.pcall(C_Spell_GetOverrideSpell, spellID, 0, false)
-		if ok and ov and not (issecretvalue and issecretvalue(ov)) then
-			resolved = ov
-		end
-	end
-	return resolved
-end
 
 -- Step curve: alpha 1 only at dispel type x=9 (Enrage). Built once.
 local function GetSootheSelectorCurve()
@@ -227,6 +177,7 @@ end
 -- First known soothe for this character (talent-gated entries need any requires ID).
 function NS.DetectSootheSpell()
 	sootheSpellID = nil
+	sootheScanned = true
 	if not SOOTHE_SPELLS then
 		return
 	end
@@ -334,6 +285,7 @@ local function ApplySootheSpellChrome(cue)
 	if not cue or not sootheSpellID then
 		return
 	end
+	cue._bbaChromeSpellID = sootheSpellID
 	local iconID = C_Spell_GetSpellTexture and C_Spell_GetSpellTexture(sootheSpellID)
 	local hotkey = ""
 	if NS.db and NS.db.showKeybind and NS.GetKeyBindForSpellID then
@@ -361,10 +313,7 @@ local function EnsureSootheCue(anchor)
 		sootheCue:SetParent(anchor:GetParent())
 		sootheCue:ClearAllPoints()
 		sootheCue:SetAllPoints(anchor)
-		local ok, lvl = NS.pcall(function()
-			return anchor:GetFrameLevel()
-		end)
-		sootheCue:SetFrameLevel((ok and lvl or 0) + 16)
+		sootheCue:SetFrameLevel(anchor:GetFrameLevel() + 16)
 		ApplySootheSpellChrome(sootheCue)
 		return sootheCue
 	end
@@ -385,9 +334,6 @@ local function EnsureSootheCue(anchor)
 	for i = 1, SOOTHE_MAX_AURA_SLOTS do
 		cue.slots[i] = BuildSootheSlot(cue, sz)
 	end
-	-- Hidden cooldown host: drives soothe readiness without covering the kick.
-	cue.cooldown = NS.CreateFrame("Cooldown", nil, cue, "CooldownFrameTemplate")
-	cue.cooldown:Hide()
 	cue:Hide()
 	sootheCue = cue
 	ApplySootheSpellChrome(cue)
@@ -416,11 +362,14 @@ local function DriveSootheCue(unit)
 	local gadbi = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
 	local gadtc = C_UnitAuras and C_UnitAuras.GetAuraDispelTypeColor
 
-	local readiness = sootheSpellID and RenderCooldownReadiness(cue.cooldown, sootheSpellID) or nil
-	-- Probe host only, never leave a swipe over the kick icon.
-	if cue.cooldown then
-		cue.cooldown:Clear()
-		cue.cooldown:Hide()
+	-- Readiness straight from the NeverSecret isActive gate. Drawing a swipe on a
+	-- hidden probe cooldown and clearing it again every tick bought nothing.
+	local readiness
+	if sootheSpellID then
+		local active = NS.GetCooldownState(sootheSpellID)
+		if active ~= nil then
+			readiness = not active
+		end
 	end
 	local onCd = readiness == false
 	local live = sel and gadbi and gadtc and sootheSpellID and not onCd
@@ -434,18 +383,28 @@ local function DriveSootheCue(unit)
 		end
 	end
 
-	local anyAura = false
 	for i = 1, SOOTHE_MAX_AURA_SLOTS do
 		local slot = cue.slots[i]
-		local a = live and gadbi(unit, i, "HELPFUL") or nil
+		-- Since 12.1.x a tainted read of a secret aura is a hard error, not a secret
+		-- return. Ask first and skip secret slots, which leaves the cue dark while the
+		-- unit's auras are restricted (enemy units in combat).
+		local a
+		if live and not (ShouldUnitAuraIndexBeSecret and ShouldUnitAuraIndexBeSecret(unit, i, "HELPFUL")) then
+			a = gadbi(unit, i, "HELPFUL")
+		end
 		if a then
-			anyAura = true
-			NS.pcall(function()
-				local c = gadtc(unit, a.auraInstanceID, sel)
-				slot:SetAlpha(c.a) -- secret in combat, 1 iff DispelType 9
-			end)
-			-- Pass-through enrage buff icon (texture sink, never read).
-			if slot.auraIcon and a.icon then
+			-- Color alpha is secret in combat, 1 only for DispelType 9 (Enrage).
+			local ok, c = NS.pcall(gadtc, unit, a.auraInstanceID, sel)
+			-- c is a plain color table, c.a is the secret part and is only passed on.
+			if ok and c then
+				slot:SetAlpha(c.a)
+			else
+				slot:SetAlpha(0)
+			end
+			-- Pass-through enrage buff icon. a.icon can be secret (the aura call is
+			-- SecretWhenUnitAuraRestricted), so it is never tested, only handed to
+			-- SetTexture, which accepts secret arguments from addon code in 12.0.7.
+			if slot.auraIcon then
 				slot.auraIcon:SetTexture(a.icon)
 			end
 		else
@@ -460,11 +419,8 @@ local function DriveSootheCue(unit)
 		SetGlowShown(cue.slots[i], wantGlow)
 	end
 
-	if anyAura or live then
-		cue:Show()
-	else
-		cue:Show()
-	end
+	-- Shown either way: with no enrage every slot sits at alpha 0.
+	cue:Show()
 end
 
 function NS.UpdateSoothe()
@@ -473,7 +429,7 @@ function NS.UpdateSoothe()
 		return
 	end
 
-	if not sootheSpellID then
+	if not sootheSpellID and not sootheScanned then
 		NS.DetectSootheSpell()
 	end
 	if not sootheSpellID then
@@ -484,9 +440,14 @@ function NS.UpdateSoothe()
 	-- Need the interrupt chrome as the layout anchor (shared footprint).
 	local f = EnsureInterruptFrame()
 	f:Show()
-	local cue = EnsureSootheCue(f)
+	-- Anchoring and chrome belong to the layout pass. Per tick only build the cue
+	-- the first time, and repaint chrome when the detected spell changed.
+	local cue = sootheCue or EnsureSootheCue(f)
 	if not cue then
 		return
+	end
+	if cue._bbaChromeSpellID ~= sootheSpellID then
+		ApplySootheSpellChrome(cue)
 	end
 
 	local unit = ActiveSootheUnit()
@@ -524,13 +485,10 @@ local function SetInterruptActiveAlpha(f, notInterruptible, activeAlpha)
 	end
 end
 
--- Returns tri-state cooldown readiness for the player's interrupt spell:
+-- Tri-state cooldown readiness for the player's interrupt spell:
 --   true  = confirmed off cooldown (ready to kick)
 --   false = confirmed on cooldown  (can't kick)
---   nil   = unknown                (no bar slot, no API data)
--- Now that GetSpellCooldownDuration nil=ready / non-nil=on-CD is confirmed by
--- API docs (MayReturnNothing=true), RenderCooldownReadiness returns a proper
--- tri-state instead of always-nil for the off-bar path.
+--   nil   = unknown                (spell not found)
 local function GetInterruptReadiness(f)
 	return RenderCooldownReadiness(f.cooldown, interruptSpellID)
 end
@@ -581,7 +539,7 @@ function NS.UpdateInterrupt()
 		return
 	end
 
-	if not interruptSpellID then
+	if not interruptSpellID and not interruptScanned then
 		NS.DetectInterruptSpell()
 	end
 
@@ -700,25 +658,21 @@ local function OnTargetCastStop(unit)
 end
 
 -- On a target/focus swap the in-progress cast won't re-fire its START event, so probe
--- once. Guarded: if the cast name is secret we can't read it, and just wait for the
--- next START event instead of risking a conditional on a secret value.
+-- once. A nil name means no cast. A secret name is still a value, so it means a
+-- cast is up even though we can't read it (restricted casts in instances).
+local function HasValue(v)
+	return (issecretvalue and issecretvalue(v)) or v ~= nil
+end
+
 local function PollInterruptUnit(unit)
 	interruptCastMode[unit] = nil
 	if not UnitExists(unit) then
 		return
 	end
-	local castName = UnitCastingInfo(unit)
-	if not (issecretvalue and issecretvalue(castName)) then
-		if castName then
-			interruptCastMode[unit] = "cast"
-			return
-		end
-	end
-	local channelName = UnitChannelInfo(unit)
-	if not (issecretvalue and issecretvalue(channelName)) then
-		if channelName then
-			interruptCastMode[unit] = "channel"
-		end
+	if HasValue(UnitCastingInfo(unit)) then
+		interruptCastMode[unit] = "cast"
+	elseif HasValue(UnitChannelInfo(unit)) then
+		interruptCastMode[unit] = "channel"
 	end
 end
 
@@ -805,7 +759,8 @@ function NS.OnSootheUnitAura(unit)
 	if not IsWatchedInterruptUnit(unit) then
 		return
 	end
-	NS.UpdateSoothe()
+	-- UNIT_AURA comes in bursts, coalesce into the next frame's update.
+	NS.Ticker.RequestUpdate()
 end
 
 -- ---------------------------------------------------------------------

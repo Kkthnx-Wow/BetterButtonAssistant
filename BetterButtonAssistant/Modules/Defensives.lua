@@ -7,24 +7,18 @@ local _, NS = ...
 -- glows when ready, usable, and the health gate passes.
 -- ---------------------------------------------------------------------
 
--- Midnight (12.0) secret-value detector, nil on pre-Midnight clients (no-op guard).
-local issecretvalue = NS.issecretvalue
-
 -- Shared services (load earlier in the .toc).
 local frame = NS.frame
-local addonFrame = NS.addonFrame
 local BuildCompanionIcon = NS.BuildCompanionIcon
 local SetupCompanionTooltip = NS.SetupCompanionTooltip
 local CompanionSpellTooltipTitle = NS.CompanionSpellTooltipTitle
 local SetGlowShown = NS.SetGlowShown
 local RenderCooldownReadiness = NS.RenderCooldownReadiness
-local ResolveActionSlot = NS.ResolveActionSlot
 local LayoutCompanionCooldown = NS.LayoutCompanionCooldown
 local ApplyGlowStyle = NS.ApplyGlowStyle
 local ApplyCompanionCooldownNumbers = NS.ApplyCompanionCooldownNumbers
 local ApplyActionState = NS.ApplyActionState
 local SpellIDChanged = NS.SpellIDChanged
-local C_ActionBar_GetActionCooldown = NS.C_ActionBar_GetActionCooldown
 local C_Spell_GetSpellTexture = NS.C_Spell_GetSpellTexture
 
 local DEFENSIVE_DIM = 0.55
@@ -39,8 +33,7 @@ local defensiveFrames
 local function UpdateDefensiveIcon(f, spellID)
 	if not spellID then
 		f.spellID = nil
-		f.cooldown:Clear()
-		f.cooldown:Hide()
+		NS.ClearCooldown(f.cooldown)
 		SetGlowShown(f, false)
 		f:Hide()
 		return
@@ -66,6 +59,22 @@ local function UpdateDefensiveIcon(f, spellID)
 		and NS.ShouldSuggestDefensive
 		and NS.ShouldSuggestDefensive(spellID)
 	SetGlowShown(f, wantGlow)
+	-- Health gate: secret curve result routed to the glow's alpha, never read here.
+	local glow = f._glowFrame
+	if glow then
+		if wantGlow then
+			local cfg = NS.GetSpecConfig and NS.GetSpecConfig()
+			-- alpha is secret, a truthiness test on it errors. Branch on the plain flag.
+			local alpha, gated = NS.GetDefensiveHealthAlpha(cfg and cfg.defensiveHealthThreshold)
+			if gated then
+				glow:SetAlpha(alpha)
+			else
+				glow:SetAlpha(1)
+			end
+		else
+			glow:SetAlpha(1)
+		end
+	end
 	f:SetAlpha(onCd and DEFENSIVE_DIM or 1)
 	f:Show()
 end
@@ -87,16 +96,11 @@ local function EnsureDefensiveFrames()
 				return CompanionSpellTooltipTitle(f.spellID, "Defensive")
 			end,
 			function()
-				local sid = f.spellID
-				if not sid then return "" end
-				local slot = ResolveActionSlot(sid)
-				if slot and C_ActionBar_GetActionCooldown then
-					local info = C_ActionBar_GetActionCooldown(slot)
-					if info then
-						return info.isActive and "On cooldown" or "Ready"
-					end
+				local active = NS.GetCooldownState(f.spellID, true)
+				if active == nil then
+					return f.spellID and "Defensive cooldown" or ""
 				end
-				return "Defensive cooldown"
+				return active and "On cooldown" or "Ready"
 			end
 		)
 
@@ -123,47 +127,29 @@ function NS.LayoutDefensives()
 	NS.InvalidateCompanionLayout()
 end
 
+local function HideDefensives()
+	if defensiveFrames then
+		for i = 1, #defensiveFrames do
+			defensiveFrames[i]:Hide()
+		end
+	end
+end
+
 function NS.UpdateDefensives()
 	if not NS.db or not NS.db.defensivesEnabled or not frame or not frame:IsVisible() then
-		if defensiveFrames then
-			for i = 1, #defensiveFrames do
-				defensiveFrames[i]:Hide()
-			end
-		end
-		return
+		return HideDefensives()
 	end
 	if NS.db.defensiveCombatOnly and not NS.UnitAffectingCombat("player") then
-		if defensiveFrames then
-			for i = 1, #defensiveFrames do
-				defensiveFrames[i]:Hide()
-			end
-		end
-		return
+		return HideDefensives()
 	end
 
 	local list = NS.GetSpecDefensiveList and NS.GetSpecDefensiveList()
 	if not list or #list == 0 then
-		if defensiveFrames then
-			for i = 1, #defensiveFrames do
-				defensiveFrames[i]:Hide()
-			end
-		end
-		return
+		return HideDefensives()
 	end
 
 	local frames = EnsureDefensiveFrames()
-	local maxSlots = NS.MAX_DEFENSIVE_SLOTS or 4
-	local userMax = NS.db.defensiveMax or maxSlots
-	local maxShow = #list
-	if maxShow > userMax then
-		maxShow = userMax
-	end
-	if maxShow > maxSlots then
-		maxShow = maxSlots
-	end
-	if maxShow > #frames then
-		maxShow = #frames
-	end
+	local maxShow = math.min(#list, NS.db.defensiveMax or #frames, #frames)
 
 	for i = 1, #frames do
 		if i <= maxShow then
@@ -174,22 +160,10 @@ function NS.UpdateDefensives()
 	end
 end
 
+-- The health gate is read on the shared tick (8/s in combat), so no UNIT_HEALTH
+-- subscription: that event fires many times per frame in a busy fight, and each
+-- one re-ran the whole defensive pass for a change the next tick already shows.
 function NS.UpdateDefensiveRegistration()
-	-- Register UNIT_HEALTH for the player when a health threshold is configured so
-	-- the defensive glow reacts immediately when health drops (rather than waiting
-	-- for the next 8Hz tick). Unregister it when threshold is 0 (always-glow) since
-	-- health changes don't affect the glow decision and the event fires constantly.
-	local cfg = NS.GetSpecConfig and NS.GetSpecConfig()
-	local threshold = cfg and cfg.defensiveHealthThreshold or 0
-	if NS.db and NS.db.defensivesEnabled and threshold > 0 then
-		addonFrame:RegisterUnitEvent("UNIT_HEALTH", "player")
-	else
-		if addonFrame.UnregisterUnitEvent then
-			addonFrame:UnregisterUnitEvent("UNIT_HEALTH", "player")
-		else
-			addonFrame:UnregisterEvent("UNIT_HEALTH")
-		end
-	end
 	NS.UpdateDefensives()
 end
 
@@ -210,10 +184,8 @@ function NS.DefensiveLayoutPass()
 	if NS.db.defensivesEnabled then
 		EnsureDefensiveFrames()
 		NS.LayoutDefensives()
-	elseif defensiveFrames then
-		for i = 1, #defensiveFrames do
-			defensiveFrames[i]:Hide()
-		end
+	else
+		HideDefensives()
 	end
 end
 
@@ -223,14 +195,4 @@ NS.Companions.RegisterGroup({
 	size = function() return NS.db.defensiveSize or 32 end,
 	gap = function() return NS.db.defensiveSpacing or 4 end,
 	position = function() return NS.db.defensivePosition or "left" end,
-})
-
-NS.Events.Register({
-	-- Defensive health gate: registered only when threshold > 0 so the glow reacts
-	-- immediately when player health changes rather than waiting for the next tick.
-	UNIT_HEALTH = function()
-		if NS.db and NS.db.defensivesEnabled then
-			NS.UpdateDefensives()
-		end
-	end,
 })

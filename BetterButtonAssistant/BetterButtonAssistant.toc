@@ -1,4 +1,4 @@
-## Interface: 120007
+## Interface: 120107
 ## Title: |cff4e84b1Better|r |cff4e84b1B|cff628db1u|cff7596b1t|cff899eb0t|cff9ca7b0o|cffb0b0b0n|r |cffb0b0b0Assistant|r
 ## Notes: A refined, customizable button for Blizzard's Assisted Combat. Features modern styling, keybinds, and visibility controls.|n|n|cff5C8BCFDeveloper|cffffffff:|r |nJosh "|CFF7b8489Kkthnx|r" Russell|n|n|cff009cdePayPal|r|cffffffff:|r |n|cffffffffwww.paypal.me/KkthnxTV|r|n|n|cfff96854Patreon|r|cffffffff:|r |n|cffffffffwww.patreon.com/Kkthnx|r
 ## Author: Josh "Kkthnx" Russell
@@ -21,7 +21,7 @@
 ## Category-zhTW: Kkthnx's AddOns
 
 # Embedded libraries (load first). LibRangeCheck-3.0 powers the Target Range
-# readout, CallbackHandler drives the internal event broadcasts, LibEditMode adds
+# readout (and needs CallbackHandler), LibEditMode adds Edit Mode support for
 # the movable frame. LibStub dedupes by version, so embedded copies are harmless
 # when another addon already provides a newer one.
 Libs\LibStub\LibStub.lua
@@ -32,7 +32,7 @@ Libs\LibEditMode\embed.xml
 # Load order IS the dependency order. Every file attaches to the shared addon
 # namespace (NS); later files may call anything an earlier file defined.
 
-# Core — namespace bootstrap, constants/defaults, client guards, SavedVariables.
+# Core. Namespace bootstrap, constants/defaults, client guards, SavedVariables.
 Core\Namespace.lua
 Core\Constants.lua
 Core\Compat.lua
@@ -40,7 +40,7 @@ Core\DB.lua
 Core\Events.lua
 Core\Ticker.lua
 
-# Data — pure lookups/caches with no frames: keybind database, spell/item info
+# Data. Pure lookups/caches with no frames: keybind database, spell/item info
 # and per-spec lists, range estimation.
 Data\Keybinds.lua
 Data\SpellInfo.lua
@@ -58,7 +58,7 @@ UI\Companions.lua
 UI\Anchor.lua
 UI\MainButton.lua
 
-# Modules — self-contained companion features. Each owns its frames, events,
+# Modules. Self-contained companion features. Each owns its frames, events,
 # layout hooks, and Companions-registry registrations.
 Modules\Interrupt.lua
 Modules\Nameplates.lua
@@ -66,7 +66,7 @@ Modules\RangeReadout.lua
 Modules\Defensives.lua
 Modules\GapClosers.lua
 
-# Options — Blizzard Settings panel, split per page. Widgets first (creates
+# Options. Blizzard Settings panel, split per page. Widgets first (creates
 # NS.Options), Core last (assembles the category and owns /bba).
 Options\Widgets.lua
 Options\General.lua

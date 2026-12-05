@@ -21,6 +21,7 @@ local RANGE_READOUT_CAP = 40
 
 local rangeReadout
 local lastRangeText
+local lastMinR, lastMaxR
 local lastRangeColor
 
 local function UpdateRangeReadoutAnchor()
@@ -47,6 +48,9 @@ local function EnsureRangeReadout()
 	rangeReadout:SetJustifyH("CENTER")
 	rangeReadout:SetWordWrap(false)
 	rangeReadout:Hide()
+	-- Seat it under any existing below-side stack right away, later moves come from
+	-- the relayout post hook.
+	UpdateRangeReadoutAnchor()
 	if NS.Range and NS.Range.Init then
 		NS.Range.Init()
 	end
@@ -90,19 +94,23 @@ function NS.UpdateRangeReadout()
 	-- when the target is beyond our longest checker. Past the cap the exact distance is
 	-- unactionable, so clamp to "<cap>+ yd". Only repaint when the text actually changes
 	-- (the tick runs many times a second, the band rarely moves between reads).
-	local text
-	if minR >= RANGE_READOUT_CAP then
-		text = string_format("%d+ yd", RANGE_READOUT_CAP)
-	elseif not maxR then
-		text = string_format("%d+ yd", minR)
-	elseif minR <= 0 then
-		text = string_format("<%d yd", maxR)
-	else
-		text = string_format("%d-%d yd", minR, maxR)
-	end
-	if text ~= lastRangeText then
-		t:SetText(text)
-		lastRangeText = text
+	-- Only format and repaint when the band changes, this runs every tick.
+	if minR ~= lastMinR or maxR ~= lastMaxR or not lastRangeText then
+		lastMinR, lastMaxR = minR, maxR
+		local text
+		if minR >= RANGE_READOUT_CAP then
+			text = string_format("%d+ yd", RANGE_READOUT_CAP)
+		elseif not maxR then
+			text = string_format("%d+ yd", minR)
+		elseif minR <= 0 then
+			text = string_format("<%d yd", maxR)
+		else
+			text = string_format("%d-%d yd", minR, maxR)
+		end
+		if text ~= lastRangeText then
+			t:SetText(text)
+			lastRangeText = text
+		end
 	end
 
 	-- Color the readout in/out of range. Default source is the suggested spell's
@@ -136,8 +144,10 @@ function NS.UpdateRangeReadout()
 		end
 		lastRangeColor = colorState
 	end
+	-- Anchoring is left to the companion relayout post hook below. The anchor only
+	-- depends on the below-side stack, which changes only on a relayout, and
+	-- re-anchoring every tick forced a layout pass for nothing.
 	t:Show()
-	UpdateRangeReadoutAnchor()
 end
 
 -- Layout pass (from settings, not per tick): create up front when enabled, scale

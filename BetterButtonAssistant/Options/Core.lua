@@ -6,41 +6,33 @@ local ADDON_NAME, NS = ...
 -- Builds the Blizzard Settings category, defines the shared control
 -- builders (each control binds straight to NS.db[key]), hands them to the
 -- per-page builders, registers the Advanced canvas, and owns the slash
--- commands. Every setting change also broadcasts BBA_PROFILE_CHANGED so
--- modules can re-read NS.db without a bespoke callback per control.
+-- commands.
 -- ---------------------------------------------------------------------
 
 local O = NS.Options
 local math_floor = NS.math_floor
 
--- Shared setting callbacks: the handful of refresh routines every control
--- re-runs on change, defined once so the registrations don't each carry an
--- identical closure. Guarded because some NS.* update functions load later.
-local function cbNow()
-	if NS.UpdateNow then
-		NS.UpdateNow()
+-- Builds a setting callback that runs the named NS refresh functions in order.
+-- Names are resolved when the setting changes, so a function defined in a file
+-- that loads after this one still works.
+local function Run(...)
+	local names = { ... }
+	return function()
+		for i = 1, #names do
+			NS[names[i]]()
+		end
 	end
 end
 
-local function cbLayout()
-	if NS.UpdateLayout then
-		NS.UpdateLayout()
-	end
-end
+-- The refresh routines most controls re-run on change.
+local cbNow = Run("UpdateNow")
+local cbLayout = Run("UpdateLayout")
+local cbVisibility = Run("UpdateVisibility")
 
-local function cbVisibility()
-	if NS.UpdateVisibility then
-		NS.UpdateVisibility()
-	end
-end
-
--- Update-rate sliders: drop the running ticker so UpdateVisibility restarts it at
+-- Update-rate sliders: stop the running ticker so UpdateVisibility restarts it at
 -- the new rate.
 local function cbRestartTicker()
-	if NS.ticker then
-		NS.ticker:Cancel()
-		NS.ticker = nil
-	end
+	NS.Ticker.Stop()
 	cbVisibility()
 end
 
@@ -95,29 +87,33 @@ function NS.RegisterSettings()
 	-- The "Right" label position shows the live value next to a slider.
 	local labelRight = (MinimalSliderWithSteppersMixin and MinimalSliderWithSteppersMixin.Label and MinimalSliderWithSteppersMixin.Label.Right) or 2
 
-	-- Registers a setting bound to NS.db[key]. Every change broadcasts
-	-- BBA_PROFILE_CHANGED(key) after the control's own callback.
-	local function Register(key, varType, name, default, callback)
+	-- Registers a setting bound to NS.db[key]. The default always comes from
+	-- NS.defaults, so the panel's "reset to default" can never drift from the
+	-- value a fresh install gets. The setting object is kept in NS.SettingsByKey
+	-- so code outside the panel (the /bba toggle) can change a value through it
+	-- and the open panel stays in sync.
+	NS.SettingsByKey = {}
+	local function Register(key, varType, name, callback)
+		local default = NS.defaults[key]
+		assert(default ~= nil, "BetterButtonAssistant: no default for setting " .. key)
 		local setting = Settings.RegisterAddOnSetting(category, ADDON_NAME .. "_" .. key, key, NS.db, varType, name, default)
-		setting:SetValueChangedCallback(function(...)
-			if callback then
-				callback(...)
-			end
-			NS.Fire("BBA_PROFILE_CHANGED", key)
-		end)
+		if callback then
+			setting:SetValueChangedCallback(callback)
+		end
+		NS.SettingsByKey[key] = setting
 		return setting
 	end
 
 	-- Boolean checkbox in one call.
-	local function AddCheckbox(parent, key, name, default, tooltip, callback)
-		local setting = Register(key, Settings.VarType.Boolean, name, default, callback)
+	local function AddCheckbox(parent, key, name, tooltip, callback)
+		local setting = Register(key, Settings.VarType.Boolean, name, callback)
 		Settings.CreateCheckbox(parent, setting, tooltip)
 		return setting
 	end
 
 	-- Numeric slider in one call (with optional value-label formatter).
-	local function AddSlider(parent, key, name, default, minV, maxV, step, tooltip, callback, formatter)
-		local setting = Register(key, Settings.VarType.Number, name, default, callback)
+	local function AddSlider(parent, key, name, minV, maxV, step, tooltip, callback, formatter)
+		local setting = Register(key, Settings.VarType.Number, name, callback)
 		local options = Settings.CreateSliderOptions(minV, maxV, step)
 		if formatter then
 			options:SetLabelFormatter(labelRight, formatter)
@@ -127,10 +123,22 @@ function NS.RegisterSettings()
 	end
 
 	-- String dropdown in one call.
-	local function AddDropdown(parent, key, name, default, optionsFn, tooltip, callback)
-		local setting = Register(key, Settings.VarType.String, name, default, callback)
+	local function AddDropdown(parent, key, name, optionsFn, tooltip, callback)
+		local setting = Register(key, Settings.VarType.String, name, callback)
 		Settings.CreateDropdown(parent, setting, optionsFn, tooltip)
 		return setting
+	end
+
+	-- Dropdown option builder from a flat { value, label, value, label, ... } list.
+	local function Choices(...)
+		local pairsList = { ... }
+		return function()
+			local c = Settings.CreateControlTextContainer()
+			for i = 1, #pairsList, 2 do
+				c:Add(pairsList[i], pairsList[i + 1])
+			end
+			return c:GetData()
+		end
 	end
 
 	-- Section divider with a bold title (and a hover description) inside a vertical
@@ -151,6 +159,8 @@ function NS.RegisterSettings()
 		AddDropdown = AddDropdown,
 		AddSectionHeader = AddSectionHeader,
 		AddSettingsButton = AddSettingsButton,
+		Choices = Choices,
+		Run = Run,
 		cbNow = cbNow,
 		cbLayout = cbLayout,
 		cbVisibility = cbVisibility,
@@ -169,7 +179,6 @@ function NS.RegisterSettings()
 	O.RegisterAdvancedCanvas(category)
 
 	Settings.RegisterAddOnCategory(category)
-	NS.SettingsCategory = category
 end
 
 -- ---------------------------------------------------------------------
@@ -180,18 +189,19 @@ SLASH_BETTERBUTTONASSISTANT2 = "/bba"
 SLASH_BETTERBUTTONASSISTANT3 = "/betterassistant"
 
 SlashCmdList.BETTERBUTTONASSISTANT = function(msg)
-	msg = msg and NS.string_lower(msg) or ""
+	msg = NS.string_lower(strtrim(msg or ""))
 
 	if msg == "toggle" then
-		NS.db.enabled = not NS.db.enabled
-		if NS.UpdateVisibility then
-			NS.UpdateVisibility()
+		-- Through the setting object so its callback runs and the panel stays in sync.
+		local setting = NS.SettingsByKey and NS.SettingsByKey.enabled
+		if setting then
+			setting:SetValue(not setting:GetValue())
 		end
 		return
 	end
 
 	-- Open Settings Panel
-	if Settings and Settings.OpenToCategory then
+	if Settings and Settings.OpenToCategory and NS.SettingsCategory then
 		Settings.OpenToCategory(NS.SettingsCategory:GetID())
 	end
 end

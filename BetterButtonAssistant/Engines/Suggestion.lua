@@ -45,12 +45,21 @@ local function ApplyMovingOverride(spellID)
 	return spellID
 end
 
+-- File-level so the per-tick pick doesn't build a closure every call.
+local function AcceptSpellID(sid)
+	return NS.AcceptSpellID and NS.AcceptSpellID(sid)
+end
+
+-- The rotation list only changes with spec, talents or spells, and the API builds
+-- a fresh table per call. Cached until Blizzard says it changed.
+local rotationSpells
+
+function NS.InvalidateRotationSpells()
+	rotationSpells = nil
+end
+
 function NS.CollectNextSpell()
 	local checkVisible = NS.db.checkVisibleButton and true or false
-
-	local function AcceptSpellID(sid)
-		return NS.AcceptSpellID and NS.AcceptSpellID(sid)
-	end
 
 	-- 1. The live next-cast pick.
 	if NS.C_AssistedCombat_GetNextCastSpell then
@@ -62,7 +71,11 @@ function NS.CollectNextSpell()
 
 	-- 2. First entry of the rotation list.
 	if NS.C_AssistedCombat_GetRotationSpells then
-		local spells = NS.C_AssistedCombat_GetRotationSpells()
+		local spells = rotationSpells
+		if spells == nil then
+			spells = NS.C_AssistedCombat_GetRotationSpells() or false
+			rotationSpells = spells
+		end
 		if AcceptSpellID(spells and spells[1]) then
 			return ApplyMovingOverride(spells[1])
 		end

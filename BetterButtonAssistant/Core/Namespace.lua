@@ -10,16 +10,3 @@ local ADDON_NAME, NS = ...
 -- ---------------------------------------------------------------------
 
 NS.ADDON_NAME = ADDON_NAME
-
--- Broadcast callbacks (CallbackHandler is embedded and always available).
--- Used for the few genuine one-to-many notifications between modules:
---   BBA_PROFILE_CHANGED (options -> everyone, re-read NS.db)
---   BBA_LAYOUT_DIRTY    (anything -> layout engines)
---   BBA_SPEC_CHANGED    (events -> per-spec consumers)
--- Synchronous, ordered work stays as direct NS.Module.Fn() calls.
-local CallbackHandler = LibStub("CallbackHandler-1.0")
-NS.callbacks = CallbackHandler:New(NS)
-
-function NS.Fire(event, ...)
-	NS.callbacks:Fire(event, ...)
-end

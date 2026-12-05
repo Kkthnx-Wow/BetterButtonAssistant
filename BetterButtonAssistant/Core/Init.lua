@@ -47,15 +47,17 @@ function NS.UpdateNow()
 	end
 end
 
-function NS.NeedsCooldownEvents()
-	if not NS.db or not NS.db.enabled then
-		return false
-	end
-	return true
-end
-
+-- Cooldown events only matter while the button is on screen. ACTIONBAR_UPDATE_COOLDOWN
+-- fires for every bar cooldown change, so a hidden button (out of combat with
+-- showWhen InCombat, mounted, in a vehicle) unregisters instead of waking up to
+-- early-out. UpdateVisibility calls this after every show/hide.
+local cooldownEventsOn = false
 function NS.UpdateCooldownEventRegistration()
-	local on = NS.NeedsCooldownEvents()
+	local on = NS.db and NS.db.enabled and NS.frame and NS.frame:IsShown() or false
+	if on == cooldownEventsOn then
+		return
+	end
+	cooldownEventsOn = on
 	if on then
 		addonFrame:RegisterEvent("SPELL_UPDATE_COOLDOWN")
 		addonFrame:RegisterEvent("ACTIONBAR_UPDATE_COOLDOWN")
@@ -73,6 +75,11 @@ local function OnAssistedCombatUpdate()
 	Ticker.RequestUpdate()
 end
 
+local function OnRotationSpellsUpdated()
+	NS.InvalidateRotationSpells()
+	Ticker.RequestUpdate()
+end
+
 local function RegisterAssistedCombatEvents()
 	if not EventRegistry or not EventRegistry.RegisterCallback then
 		return
@@ -80,7 +87,7 @@ local function RegisterAssistedCombatEvents()
 
 	-- Blizzard's internal rotation manager events (Patch 11.1.7+)
 	EventRegistry:RegisterCallback("AssistedCombatManager.OnAssistedHighlightSpellChange", OnAssistedCombatUpdate, NS)
-	EventRegistry:RegisterCallback("AssistedCombatManager.RotationSpellsUpdated", OnAssistedCombatUpdate, NS)
+	EventRegistry:RegisterCallback("AssistedCombatManager.RotationSpellsUpdated", OnRotationSpellsUpdated, NS)
 	EventRegistry:RegisterCallback("AssistedCombatManager.OnSetActionSpell", OnAssistedCombatUpdate, NS)
 end
 
@@ -137,28 +144,37 @@ NS.pcall(addonFrame.RegisterEvent, addonFrame, "ASSISTED_COMBAT_ACTION_SPELL_CAS
 -- Keybind rebuild + boot
 -- ---------------------------------------------------------------------
 
-local allTimer
-local function DelayedUpdateKeybindings()
-	if allTimer then
-		allTimer:Cancel()
+-- One rebuild per burst. Login, spec swaps and bar paging fire a dozen of these
+-- events back to back. The old code kept the return of C_Timer.After to cancel it,
+-- but After returns nothing in 12.0.7 (UITimer docs), so every event ran its own
+-- full rebuild. Now the first event opens a 0.2s window and later events in that
+-- window ride along. A fixed window rather than a push-back, so a steady stream
+-- of slot changes in combat can never starve the rebuild.
+local rebuildPending = false
+local function RebuildKeybindings()
+	rebuildPending = false
+	-- Spells or spec changed, in case the rotation callback did not fire.
+	NS.InvalidateRotationSpells()
+	NS.ReadKeybindings()
+	-- Spec/talent/spellbook may have changed the active interrupt / soothe, re-detect.
+	if NS.db.interruptEnabled then
+		NS.DetectInterruptSpell()
 	end
-	allTimer = NS.C_Timer_After(0.2, function()
-		NS.ReadKeybindings()
-		-- Spec/talent/spellbook may have changed the active interrupt / soothe, re-detect.
-		if NS.db and NS.db.interruptEnabled and NS.DetectInterruptSpell then
-			NS.DetectInterruptSpell()
-		end
-		if NS.db and NS.db.sootheEnabled and NS.DetectSootheSpell then
-			NS.DetectSootheSpell()
-		end
-		-- Spec changes can alter the per-spec defensive threshold, which controls
-		-- whether UNIT_HEALTH is registered. Re-evaluate on every spec/keybind rebuild.
-		if NS.UpdateDefensiveRegistration then
-			NS.UpdateDefensiveRegistration()
-		end
-		NS.UpdateNow()
-		allTimer = nil
-	end)
+	if NS.db.sootheEnabled then
+		NS.DetectSootheSpell()
+	end
+	NS.UpdateNow()
+end
+
+local function DelayedUpdateKeybindings()
+	if not NS.db then
+		return
+	end
+	if rebuildPending then
+		return
+	end
+	rebuildPending = true
+	NS.C_Timer_After(0.2, RebuildKeybindings)
 end
 
 local function OnAddonLoaded(name)
@@ -185,8 +201,6 @@ local function OnAddonLoaded(name)
 	NS.MigrateDatabase(NS.db)
 
 	NS.CopyDefaults(NS.db, NS.defaults)
-
-	NS.RegisterSettings() -- Initialize Modern Settings Panel
 
 	RegisterAssistedCombatEvents() -- Hook into Blizzard's internal events
 
@@ -236,7 +250,24 @@ local function OnAddonLoaded(name)
 			)
 		end)
 
-		LEM:AddFrame(frame, onPositionChanged, defaultPosition)
+		-- Keep saved positions with their layout when Edit Mode renames or deletes it.
+		LEM:RegisterCallback("rename", function(oldName, newName)
+			local layouts = NS.db.layouts
+			if layouts and layouts[oldName] then
+				layouts[newName] = layouts[oldName]
+				layouts[oldName] = nil
+			end
+		end)
+		LEM:RegisterCallback("delete", function(layoutName)
+			if NS.db.layouts then
+				NS.db.layouts[layoutName] = nil
+			end
+		end)
+		-- Visibility rules are suspended while editing, see UpdateVisibility.
+		LEM:RegisterCallback("enter", NS.UpdateVisibility)
+		LEM:RegisterCallback("exit", NS.UpdateVisibility)
+
+		LEM:AddFrame(frame, onPositionChanged, defaultPosition, "Better Button Assistant")
 	else
 		if NS.db.framePoint then
 			-- Restore with the point as both anchor and relative point against UIParent,
@@ -251,16 +282,18 @@ local function OnAddonLoaded(name)
 	NS.UpdateLayout()
 	NS.UpdateVisibility() -- Call UpdateVisibility after layout
 
+	-- After the core boot, so a Settings API error can't leave the button dead.
+	local settingsOk, settingsErr = NS.pcall(NS.RegisterSettings)
+	if not settingsOk then
+		geterrorhandler()(settingsErr)
+	end
+
 	-- Companion features: register their (conditional) events and lay them out.
 	NS.UpdateInterruptRegistration()
 	NS.UpdateNameplateRegistration()
 	NS.UpdateDefensiveRegistration()
 	NS.UpdateGapCloserRegistration()
 	NS.UpdateKeyPressFlash()
-
-	if NS.UpdateCooldownEventRegistration then
-		NS.UpdateCooldownEventRegistration()
-	end
 
 	DelayedUpdateKeybindings() -- Ensure hotkeys are scanned after bars are ready
 end
@@ -272,14 +305,12 @@ end
 -- Marks/unmarks a spell (and its current display/override variant) as glowing.
 -- Shared by the SHOW/HIDE handlers so the variant-tracking logic lives in one place.
 local function MarkSpellGlow(spellID, on)
-	if not spellID then
+	-- A secret value can't be a table key, check before indexing.
+	if not spellID or (issecretvalue and issecretvalue(spellID)) then
 		return
 	end
 	local v = on or nil
 	NS.GlowingSpells[spellID] = v
-	if issecretvalue and issecretvalue(spellID) then
-		return
-	end
 	local displayID = NS.GetDisplaySpellID and NS.GetDisplaySpellID(spellID)
 	if displayID and not (issecretvalue and issecretvalue(displayID)) and displayID ~= spellID then
 		NS.GlowingSpells[displayID] = v
@@ -339,13 +370,15 @@ NS.Events.Register({
 	end,
 	PLAYER_MOUNT_DISPLAY_CHANGED = NS.UpdateVisibility,
 	UNIT_FLAGS = NS.UpdateVisibility,
+	-- Movement flips the moving override, coalesced so start/stop strafing in one
+	-- frame costs a single refresh.
 	PLAYER_STARTED_MOVING = function()
 		NS.playerIsMoving = true
-		NS.UpdateNow()
+		Ticker.RequestUpdate()
 	end,
 	PLAYER_STOPPED_MOVING = function()
 		NS.playerIsMoving = false
-		NS.UpdateNow()
+		Ticker.RequestUpdate()
 	end,
 	-- Target change drives visibility, the interrupt module registers its own
 	-- PLAYER_TARGET_CHANGED / PLAYER_FOCUS_CHANGED / cast-event handlers.

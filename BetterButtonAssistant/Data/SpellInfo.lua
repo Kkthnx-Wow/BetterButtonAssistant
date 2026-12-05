@@ -16,8 +16,47 @@ local C_Spell_GetSpellInfo = NS.C_Spell_GetSpellInfo
 local C_Spell_GetSpellTexture = NS.C_Spell_GetSpellTexture
 local C_Spell_IsSpellUsable = NS.C_Spell_IsSpellUsable
 local C_Spell_IsSpellInRange = NS.C_Spell_IsSpellInRange
--- Midnight (12.0) secret-value detector, nil on pre-Midnight clients (no-op guard).
-local issecretvalue = NS.issecretvalue
+local C_SpellBook_IsSpellInSpellBook = NS.C_SpellBook_IsSpellInSpellBook
+local C_SpellBook_IsSpellKnown = NS.C_SpellBook_IsSpellKnown
+local UnitHealthPercent = UnitHealthPercent
+
+local BANK_PLAYER = Enum.SpellBookSpellBank.Player
+local BANK_PET = Enum.SpellBookSpellBank.Pet
+
+-- ---------------------------------------------------------------------
+-- Spell ownership
+-- ---------------------------------------------------------------------
+
+-- True when the spell is in the player's spellbook. 12.0.7 signature is
+-- C_SpellBook.IsSpellInSpellBook(spellID, spellBank, includeOverrides).
+function NS.IsSpellInPlayerBook(spellID)
+	if not spellID or not C_SpellBook_IsSpellInSpellBook then
+		return false
+	end
+	return C_SpellBook_IsSpellInSpellBook(spellID, BANK_PLAYER, false) == true
+end
+
+-- "Does the player have this spell" for the curated defensive and gap-closer lists.
+-- C_SpellBook.IsSpellKnown also covers talent-granted actives that are not in the
+-- spellbook, the pet bank covers pet abilities (Spell Lock and similar).
+function NS.PlayerKnowsSpell(spellID)
+	if not spellID then
+		return false
+	end
+	if C_SpellBook_IsSpellKnown and C_SpellBook_IsSpellKnown(spellID, BANK_PLAYER) then
+		return true
+	end
+	if C_SpellBook_IsSpellInSpellBook then
+		return C_SpellBook_IsSpellInSpellBook(spellID, BANK_PLAYER, false)
+			or C_SpellBook_IsSpellInSpellBook(spellID, BANK_PET, false)
+			or false
+	end
+	return false
+end
+
+-- ---------------------------------------------------------------------
+-- Settings editor validators and list parsing
+-- ---------------------------------------------------------------------
 
 function NS.ValidateSpellID(spellID)
 	spellID = math_floor(NS.tonumber(spellID) or 0)
@@ -38,41 +77,6 @@ function NS.ValidateSpellID(spellID)
 	return spellID, "Unknown spell (" .. spellID .. ")", false, texture
 end
 
--- Defensive list editor: valid spells that Blizzard does not flag as external
--- defensives get an orange warning (still accepted, player may know better).
-function NS.ValidateDefensiveSpellID(spellID)
-	local id, text, valid, texture = NS.ValidateSpellID(spellID)
-	if valid and NS.C_Spell_IsExternalDefensive then
-		local ok, isDef = NS.pcall(NS.C_Spell_IsExternalDefensive, id)
-		if ok and isDef == false then
-			text = text .. ", not flagged as defensive"
-		end
-	end
-	return id, text, valid, texture
-end
-
-function NS.ValidateItemID(itemID)
-	itemID = math_floor(NS.tonumber(itemID) or 0)
-	if itemID <= 0 then
-		return 0, "None", false, nil
-	end
-
-	local name, texture
-	if C_Item and C_Item.GetItemInfoInstant then
-		local itemName, _, _, _, _, _, _, _, _, itemTexture = C_Item.GetItemInfoInstant(itemID)
-		name = itemName
-		texture = itemTexture
-	elseif GetItemInfoInstant then
-		local itemName, _, _, _, _, _, _, _, _, itemTexture = GetItemInfoInstant(itemID)
-		name = itemName
-		texture = itemTexture
-	end
-
-	if name and name ~= "" then
-		return itemID, name .. " (" .. itemID .. ")", true, texture
-	end
-	return itemID, "Unknown item (" .. itemID .. ")", false, texture
-end
 
 function NS.ParseSpellIDList(raw)
 	local ids, invalid, seen = {}, {}, {}
@@ -187,37 +191,41 @@ function NS.GetSpecDefensiveList()
 	return list
 end
 
--- Health gate for defensives. threshold 0 = always pass. Secret health in combat
--- fails open (show readiness), we cannot compare secret numbers in tainted code.
-function NS.PlayerHealthAtOrBelowThreshold(threshold)
+-- Health gate for defensives. UnitHealth and UnitHealthPercent are SecretReturns
+-- in 12.x, so the old compare-in-Lua gate always failed open and the threshold
+-- did nothing. The gate is now a step curve: UnitHealthPercent evaluates it in
+-- the engine and the secret result goes straight to the glow's alpha, never into
+-- a Lua branch. Returns nil when the gate is off or the APIs are missing, which
+-- callers treat as "always show". One curve per threshold value, built on demand.
+local healthGateCurves = {}
+function NS.GetDefensiveHealthAlpha(threshold)
 	threshold = threshold or 0
-	if threshold <= 0 then
-		return true
+	if threshold <= 0 or not UnitHealthPercent or not NS.C_CurveUtil or not NS.C_CurveUtil.CreateCurve then
+		return nil
 	end
-	if not UnitHealth or not UnitHealthMax then
-		return true
+	local stepType = Enum and Enum.LuaCurveType and Enum.LuaCurveType.Step
+	if not stepType then
+		return nil
 	end
-	local hp = UnitHealth("player")
-	local max = UnitHealthMax("player")
-	if issecretvalue and (issecretvalue(hp) or issecretvalue(max)) then
-		return true
+	local curve = healthGateCurves[threshold]
+	if not curve then
+		curve = NS.C_CurveUtil.CreateCurve()
+		curve:SetType(stepType)
+		-- Input is health as 0..1. Alpha 1 up to the threshold, 0 above it.
+		curve:AddPoint(0, 1)
+		curve:AddPoint(threshold / 100 + 0.0001, 0)
+		healthGateCurves[threshold] = curve
 	end
-	if not max or max <= 0 then
-		return false
-	end
-	return (hp / max) * 100 <= threshold
+	-- The curve result is secret, so callers can't test it. The plain second
+	-- return says whether a gate applies at all.
+	return UnitHealthPercent("player", true, curve), true
 end
 
 -- Whether a configured defensive should pulse the kick-now glow: off cooldown,
--- usable (not greyed unusable), and the per-spec health gate passes.
+-- usable (not greyed unusable). The health gate is applied as glow alpha, see
+-- NS.GetDefensiveHealthAlpha.
 function NS.ShouldSuggestDefensive(spellID)
 	if not spellID then
-		return false
-	end
-
-	local cfg = NS.GetSpecConfig()
-	local threshold = cfg and cfg.defensiveHealthThreshold or 0
-	if not NS.PlayerHealthAtOrBelowThreshold(threshold) then
 		return false
 	end
 

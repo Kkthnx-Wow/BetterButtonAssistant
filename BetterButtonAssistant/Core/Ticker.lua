@@ -4,19 +4,29 @@ local _, NS = ...
 -- Update driver
 --
 -- One C_Timer.NewTicker polling loop for the whole addon (rate from the
--- Performance settings, faster in combat), plus two coalescers:
---   NS.Ticker.RequestUpdate()          -> full NS.UpdateNow() next frame
---   NS.Ticker.ScheduleCooldownRefresh() -> NS.UpdateCooldownsOnly() next timer tick
+-- Performance settings, faster in combat), plus a next-frame coalescer:
+--   NS.Ticker.RequestUpdate()           -> full NS.UpdateNow() next frame
+--   NS.Ticker.ScheduleCooldownRefresh() -> NS.UpdateCooldownsOnly() next frame
 -- Event handlers call these instead of updating inline so a burst of events
--- collapses into a single refresh.
+-- collapses into a single refresh. The coalescer frame is hidden whenever
+-- nothing is pending, so it costs nothing between bursts.
+--
+-- Why a poll at all: the suggestion itself is event driven (AssistedCombatManager
+-- callbacks, cooldown and cast events), but range and usability coloring, the
+-- range readout and the gap closer depend on distance to the target, which has
+-- no event. The poll runs only while the button is shown (UpdateVisibility).
 -- ---------------------------------------------------------------------
 
 local Ticker = {}
 NS.Ticker = Ticker
 
+local ticker
+local tickerRate
+
 local function DesiredTickRate()
 	local rate = NS.db.updateRate or 0.12
 	if not NS.UnitAffectingCombat("player") then
+		-- Out of combat the slower of the two rates wins.
 		local ooc = NS.db.updateRateOOC or 0.25
 		if ooc > rate then
 			rate = ooc
@@ -28,13 +38,15 @@ local function DesiredTickRate()
 	return rate
 end
 
--- The running ticker stays on NS.ticker / NS.tickerRate (Config.lua cancels
--- NS.ticker directly when the update-rate sliders change).
+local function OnTick()
+	NS.UpdateNow()
+end
+
 function Ticker.Stop()
-	if NS.ticker then
-		NS.ticker:Cancel()
-		NS.ticker = nil
-		NS.tickerRate = nil
+	if ticker then
+		ticker:Cancel()
+		ticker = nil
+		tickerRate = nil
 	end
 end
 
@@ -42,50 +54,41 @@ end
 -- (e.g. on entering/leaving combat) so we don't churn timers needlessly.
 function Ticker.Start()
 	local rate = DesiredTickRate()
-	if NS.ticker then
-		if NS.tickerRate == rate then
+	if ticker then
+		if tickerRate == rate then
 			return
 		end
-		NS.ticker:Cancel()
-		NS.ticker = nil
+		ticker:Cancel()
 	end
-
-	NS.tickerRate = rate
-	NS.ticker = NS.C_Timer_NewTicker(rate, function()
-		NS.UpdateNow()
-	end)
+	tickerRate = rate
+	ticker = NS.C_Timer_NewTicker(rate, OnTick)
 end
 
--- One-shot OnUpdate frame: several events can request an update in the same
--- frame, the actual NS.UpdateNow runs once on the next frame draw.
+-- One-shot OnUpdate frame: several events can request work in the same frame,
+-- the work runs once on the next frame and the frame hides itself again.
 local updateDriver = NS.CreateFrame("Frame")
 local pendingUpdate = false
+local pendingCooldowns = false
 updateDriver:Hide()
 updateDriver:SetScript("OnUpdate", function(self)
-	if pendingUpdate then
-		pendingUpdate = false
-		self:Hide()
+	self:Hide()
+	local full, cooldowns = pendingUpdate, pendingCooldowns
+	pendingUpdate, pendingCooldowns = false, false
+	if full then
+		-- A full update renders the swipes too.
 		NS.UpdateNow()
+	elseif cooldowns then
+		NS.UpdateCooldownsOnly()
 	end
 end)
 
 function Ticker.RequestUpdate()
-	if not NS.UpdateNow then
-		return
-	end
 	pendingUpdate = true
 	updateDriver:Show()
 end
 
--- Cooldown-event coalescer (SPELL_UPDATE_COOLDOWN fires in bursts).
-local cooldownRefreshPending = false
+-- SPELL_UPDATE_COOLDOWN / ACTIONBAR_UPDATE_COOLDOWN fire in bursts.
 function Ticker.ScheduleCooldownRefresh()
-	if cooldownRefreshPending then
-		return
-	end
-	cooldownRefreshPending = true
-	NS.C_Timer_After(0, function()
-		cooldownRefreshPending = false
-		NS.UpdateCooldownsOnly()
-	end)
+	pendingCooldowns = true
+	updateDriver:Show()
 end

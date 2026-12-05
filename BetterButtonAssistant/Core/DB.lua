@@ -69,6 +69,10 @@ function NS.GetSpecDisplayName()
 	return specName
 end
 
+-- Spec tables that already had defaults filled. Weak keys, so a reset spec table
+-- (replaced by a new one) is filled again and the old one can be collected.
+local specDefaultsFilled = setmetatable({}, { __mode = "k" })
+
 function NS.GetSpecConfig(specKey)
 	if not NS.db then
 		return nil
@@ -89,7 +93,11 @@ function NS.GetSpecConfig(specKey)
 		cfg = {}
 		all[specKey] = cfg
 	end
-	NS.CopyDefaults(cfg, NS.SpecDefaults)
+	-- Hot path (per tick while moving, per glowing defensive), fill only once.
+	if not specDefaultsFilled[cfg] then
+		NS.CopyDefaults(cfg, NS.SpecDefaults)
+		specDefaultsFilled[cfg] = true
+	end
 	return cfg
 end
 

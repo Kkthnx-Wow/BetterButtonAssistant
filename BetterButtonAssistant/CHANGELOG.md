@@ -4,44 +4,48 @@ All notable changes to **BetterButtonAssistant** are documented here.
 
 This project follows [Semantic Versioning](https://semver.org/).
 
-## [2.0.0] - Unreleased (rework branch)
+## [2.0.0]
 
-### Added
-- **Assisted highlight.** The current pick now always rings with the blue
-  rotation-helper glow so it reads as "press this", the way Blizzard's own
-  assisted button does. A real proc briefly overrides it with the gold proc
-  glow. Toggle under Visuals. This replaces the old Glow Style dropdown.
-
-### Changed - the queue-first rework
-- **Queue-first display.** The addon now renders a queue of upcoming Assisted
-  Combat spells, JustAC-style: icon 1 is the classic main button (Masque,
-  proc glow, keybind, cooldown + cast progress, range/pooling tint, key-press
-  flash — all unchanged), icons 2+ preview the rotation. Spells with an
-  active proc float to the front of the trail; the current pick never appears
-  twice. `Queue Length = 1` restores the classic single-button look.
-- **New queue settings** — Queue Length (total icons), Queue Icon Size,
-  Queue Growth (Right/Left/Up/Down chain out of the main button), plus
-  per-decoration toggles for the trail: keybinds, secret-safe cooldown
-  swipes (confirmed on-CD icons dim), proc glow, and dim-unusable.
-  Old Queue Preview settings migrate automatically (schema v3): enabled +
-  count → length, size → icon size, position → growth. Alignment/direction
-  are retired — the trail is always a straight chain.
-- **Modular architecture.** The 4,300-line monolith is gone. The addon is
-  now dependency-ordered modules (`Core/`, `Data/`, `Engines/`, `UI/`,
-  `Modules/`): one event dispatcher (multiple handlers per event), one
-  ticker with coalesced updates, a companion layout *registry* (features
-  plug in — none knows about the others), and each companion (interrupt +
-  soothe, nameplates, range readout, trinkets, defensives, gap closers) in
-  its own self-contained file. No behavior changes outside the queue.
-- **Anti-blink retention** — if Blizzard's API returns nothing for an
-  instant mid-combat, the last good queue is held for up to 0.5s instead of
-  flashing the bar empty.
+Updated for Retail 12.1.7.
 
 ### Changed
-- Pruned speculative secret-return guards on `C_Spell.IsSpellInRange`,
-  `C_Spell.IsSpellUsable`, and `C_Item.IsItemInRange` (SecretArguments only in
-  Resources 12.0.7 — returns are plain). Kept cast / power / cooldown / identity
-  guards. Corrected `.context/patterns-taint.md` keep/prune notes.
+- Rebuilt the addon as separate modules for the core, data, cooldowns, button,
+  companions and options. Your settings carry over.
+- The rotation queue preview and the trinket tracker are gone. The addon is now
+  the main button plus its companions, which are interrupt and soothe,
+  defensives, gap closer, nameplate count and range readout.
+- Defensives ship with built-in lists per spec, so they work without setup. The
+  Max Defensives slider sets how many show.
+- The glow uses the game's own art. The current pick shows the blue assisted
+  ring and a proc shows the gold proc glow.
+- Cooldown text scales with the icon, and the Cooldown Text Scale slider sizes it
+  to taste.
+- Settings are split into Button, Keybinds and Cooldowns, Visibility,
+  Companions, Performance and Advanced pages.
+- Companion icons ignore the global cooldown, so a ready defensive or gap closer
+  no longer dims on every cast.
+- Companion icons let clicks through whenever the main button does.
+- The button stays visible in Edit Mode even when its show rules would hide it.
+  Renaming or deleting an Edit Mode layout keeps the saved position in step.
+
+### Fixed
+- Errors on 12.1.7 from cooldown swipes and from reading restricted auras for
+  the soothe cue.
+- A possible error every update while a defensive glow used a health threshold.
+- Countdown digits coming back at the small default size.
+- Keybind text for spells cast through macros.
+- The assist key showing as another spell's key on third-party action bars.
+- Warlock Spell Lock not being picked up as the interrupt.
+- Proc glow missing after a reload during a proc, or sticking after a spell
+  override changed.
+- Dropping a spell from an action bar onto an Advanced list no longer removes it
+  from the bar.
+- The nameplate count no longer sits under companions placed above the button.
+- With Masque, the key-press flash follows the skin's shape.
+- An error in one feature no longer stops the others from handling the same
+  event.
+- Less work per update for the soothe cue, interrupt detection, spec settings
+  and the suggestion fallback.
 
 ## [1.1.0]
 

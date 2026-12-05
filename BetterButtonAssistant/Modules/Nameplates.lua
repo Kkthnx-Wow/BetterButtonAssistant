@@ -18,17 +18,33 @@ local counterText
 local lastCounterText
 local nameplateEnemyCount = 0
 
+-- Sits above whatever companions stacked on the "above" side, so it never hides
+-- under a gap closer or interrupt placed there.
+local function UpdateCounterAnchor()
+	if not counterText then
+		return
+	end
+	counterText:ClearAllPoints()
+	local aboveUsed = NS.Companions.GetSideUsed("above")
+	counterText:SetPoint("BOTTOM", NS.frame, "TOP", 0, aboveUsed + 3)
+end
+
 local function EnsureCounter()
 	if counterText then
 		return counterText
 	end
 	counterText = NS.frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-	counterText:SetPoint("BOTTOM", NS.frame, "TOP", 0, 3)
 	counterText:Hide()
+	UpdateCounterAnchor()
 	return counterText
 end
 
-local function CountEnemyNameplates()
+-- Last in the relayout pass (like the range readout), after the "above" stack is known.
+NS.Companions.RegisterPost(UpdateCounterAnchor, 90)
+
+-- excludeToken: the plate being removed. During NAME_PLATE_UNIT_REMOVED the
+-- leaving plate can still be in the list, which left the count one too high.
+local function CountEnemyNameplates(excludeToken)
 	if not C_NamePlate or not C_NamePlate.GetNamePlates then
 		return 0
 	end
@@ -37,7 +53,7 @@ local function CountEnemyNameplates()
 	for i = 1, #plates do
 		local plate = plates[i]
 		local token = plate and plate.namePlateUnitToken
-		if token then
+		if token and token ~= excludeToken then
 			local attackable = UnitCanAttack("player", token)
 			-- In instances attackability can be secret, counting the plate anyway is
 			-- intentional fail-open (friendly nameplates are off by default).
@@ -89,6 +105,11 @@ function NS.RefreshNameplateCount()
 	NS.UpdateNameplateCounter()
 end
 
+local function OnNameplateRemoved(unit)
+	nameplateEnemyCount = CountEnemyNameplates(unit)
+	NS.UpdateNameplateCounter()
+end
+
 function NS.UpdateNameplateRegistration()
 	local on = NS.db and NS.db.nameplateCounterEnabled
 	local addonFrame = NS.addonFrame
@@ -121,5 +142,5 @@ end
 -- The plate set only changes on these events, recount there, render from cache.
 NS.Events.Register({
 	NAME_PLATE_UNIT_ADDED = NS.RefreshNameplateCount,
-	NAME_PLATE_UNIT_REMOVED = NS.RefreshNameplateCount,
+	NAME_PLATE_UNIT_REMOVED = OnNameplateRemoved,
 })

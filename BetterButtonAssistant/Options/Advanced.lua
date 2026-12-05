@@ -4,9 +4,8 @@ local _, NS = ...
 -- Options: Advanced canvas
 --
 -- The per-spec custom canvas page: moving override, spell range list,
--- personal defensives (+ health threshold), gap closers, and the
--- gap closers, all with drag-and-drop editors from
--- Options/Widgets.lua.
+-- personal defensives (+ health threshold) and gap closers, all with
+-- drag-and-drop editors from Options/Widgets.lua.
 -- ---------------------------------------------------------------------
 
 local O = NS.Options
@@ -186,7 +185,7 @@ local function RegisterAdvancedCanvas(category)
 		content, 560,
 		"defensiveSpellList", InvalidateDefensiveList,
 		"Leave empty to use the built-in defaults for this spec. Drag or enter spell IDs to override them.",
-		nil, NS.ValidateDefensiveSpellID
+		nil, NS.ValidateSpellID
 	)
 	canvas.defensiveEditor.canvas = canvas
 	canvas.defensiveEditor:SetPoint("TOPLEFT", defAddLabel, "BOTTOMLEFT", 0, -6)
@@ -194,7 +193,7 @@ local function RegisterAdvancedCanvas(category)
 	-- Threshold: single inline row, label | slider | live value label | hint
 	local threshLabel = content:CreateFontString(nil, "ARTWORK", "GameFontNormal")
 	threshLabel:SetPoint("TOPLEFT", canvas.defensiveEditor, "BOTTOMLEFT", 0, -12)
-	threshLabel:SetText("Glow at health ≤")
+	threshLabel:SetText("Glow at health at or below")
 
 	canvas.defensiveThreshold = CreateFrame("Slider", nil, content, "OptionsSliderTemplate")
 	canvas.defensiveThreshold:SetPoint("LEFT", threshLabel, "RIGHT", 10, 2)
@@ -221,7 +220,7 @@ local function RegisterAdvancedCanvas(category)
 		local cfg = NS.GetSpecConfig and NS.GetSpecConfig()
 		if cfg then
 			cfg.defensiveHealthThreshold = v
-			if NS.UpdateDefensives then NS.UpdateDefensives() end
+			NS.UpdateDefensives()
 		end
 	end)
 
@@ -260,6 +259,7 @@ local function RegisterAdvancedCanvas(category)
 			InvalidateDefensiveList()
 			InvalidateGapCloserList()
 			RefreshAdvancedCanvas(canvas)
+			NS.UpdateNow()
 		end
 	end)
 

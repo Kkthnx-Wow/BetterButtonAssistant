@@ -3,43 +3,47 @@ local _, NS = ...
 -- ---------------------------------------------------------------------
 -- Cooldown rendering
 --
--- Secret-safe cooldown swipes (SafeSetCooldown detect-and-skip, duration
--- objects on Midnight), the action-slot memo, shared readiness rendering
--- for companion icons, and the countdown-text font stack.
+-- Secret-safe cooldown state (NeverSecret isActive + DurationObjects), the
+-- action-slot memo, shared readiness rendering for companion icons, and the
+-- countdown-text font stack.
 -- ---------------------------------------------------------------------
 
--- Midnight (12.0) secret-value detector, nil on pre-Midnight clients (no-op guard).
+-- Midnight (12.0) secret-value detector.
 local issecretvalue = NS.issecretvalue
 
--- Midnight build 66562+ secret-safe cooldown APIs (cached for the per-tick path).
--- These are nil on older clients, the cooldown code falls back to SetCooldown there.
+local C_ActionBar_FindSpellActionButtons = NS.C_ActionBar_FindSpellActionButtons
 local C_ActionBar_GetActionCooldown = NS.C_ActionBar_GetActionCooldown
 local C_ActionBar_GetActionCooldownDuration = NS.C_ActionBar_GetActionCooldownDuration
+local C_Spell_GetSpellCooldown = NS.C_Spell_GetSpellCooldown
 local C_Spell_GetSpellCooldownDuration = NS.C_Spell_GetSpellCooldownDuration
+local FindBaseSpellByID = NS.FindBaseSpellByID
 
 local math_floor = NS.math_floor
+local math_max = math.max
+local select = select
 
-function NS.SafeSetCooldown(cooldown, startTime, duration, modRate)
+-- Clears and hides a cooldown and keeps the show-transition flag in step, so the
+-- next show resizes the countdown digits again. Every hide path goes through here.
+function NS.ClearCooldown(cooldown)
+	cooldown:Clear()
+	cooldown:Hide()
+	cooldown._bbaSwipeOn = false
+end
+
+-- Plain-number SetCooldown for values the addon computed itself (the player's own
+-- cast timing). Anything secret is refused up front, because SetCooldown rejects
+-- secret arguments from tainted code with a Lua error.
+function NS.SafeSetCooldown(cooldown, startTime, duration)
+	if issecretvalue and (issecretvalue(startTime) or issecretvalue(duration)) then
+		NS.ClearCooldown(cooldown)
+		return false
+	end
 	if not startTime or not duration then
-		cooldown:Hide()
+		NS.ClearCooldown(cooldown)
 		return false
 	end
-
-	-- Midnight marks combat cooldown times secret. Cooldown:SetCooldown rejects
-	-- secret args from tainted code, so detect-and-skip up front: this is the
-	-- primary guard the secret-values guide recommends over a per-tick pcall.
-	-- (Out of combat the values aren't secret, so the swipe still draws normally.)
-	if issecretvalue and (issecretvalue(startTime) or issecretvalue(duration) or (modRate and issecretvalue(modRate))) then
-		cooldown:Hide()
-		return false
-	end
-
-	if modRate then
-		cooldown:SetCooldown(startTime, duration, modRate)
-	else
-		cooldown:SetCooldown(startTime, duration)
-	end
-	cooldown:Show()
+	cooldown:SetCooldown(startTime, duration)
+	NS.ShowCooldownWithFont(cooldown)
 	return true
 end
 
@@ -48,6 +52,10 @@ end
 -- path never re-scans bars or allocates the FindSpellActionButtons result table.
 -- The cache is wiped on the same bar/binding/form/spec events as the keybind cache.
 function NS.ResolveActionSlot(spellID)
+	-- A secret ID can't be a table key, so it is never memoized.
+	if not spellID or (issecretvalue and issecretvalue(spellID)) then
+		return nil
+	end
 	local cache = NS.ActionSlotCache
 	local cached = cache[spellID]
 	if cached ~= nil then
@@ -55,14 +63,11 @@ function NS.ResolveActionSlot(spellID)
 	end
 
 	local slot = false
-	if NS.C_ActionBar_FindSpellActionButtons then
-		local baseID = NS.FindBaseSpellByID(spellID) or spellID
-		local slots = NS.C_ActionBar_FindSpellActionButtons(baseID)
-		if (not slots or #slots == 0) then
-			local canCompare = not (issecretvalue and (issecretvalue(baseID) or issecretvalue(spellID)))
-			if canCompare and baseID ~= spellID then
-				slots = NS.C_ActionBar_FindSpellActionButtons(spellID)
-			end
+	if C_ActionBar_FindSpellActionButtons then
+		local baseID = FindBaseSpellByID and FindBaseSpellByID(spellID) or spellID
+		local slots = C_ActionBar_FindSpellActionButtons(baseID)
+		if (not slots or #slots == 0) and baseID ~= spellID then
+			slots = C_ActionBar_FindSpellActionButtons(spellID)
 		end
 		if slots and slots[1] then
 			slot = slots[1]
@@ -73,35 +78,40 @@ function NS.ResolveActionSlot(spellID)
 	return slot or nil
 end
 
-function NS.GetActionCooldownForSpell(spellID)
-	if not NS.GetActionCooldown then
-		return
+-- Cooldown state for a spell without reading any secret number:
+--   true, durObj = on cooldown (durObj feeds SetCooldownFromDurationObject)
+--   false        = not on cooldown
+--   nil          = unknown (spell not found)
+-- Gate is SpellCooldownInfo.isActive, NeverSecret in 12.0.7 for both the action-slot
+-- and the spell form. The action slot is preferred because it reflects exactly what
+-- the bar button shows (charges, overrides). Both include the GCD, like the bar,
+-- unless ignoreGCD is set. Companions pass it so a ready spell does not read as
+-- on cooldown (dim, glow off) for every GCD. isOnGCD is NeverSecret but nilable,
+-- and only exactly true counts.
+function NS.GetCooldownState(spellID, ignoreGCD)
+	if not spellID then
+		return nil
 	end
-
 	local slot = NS.ResolveActionSlot(spellID)
-	if not slot then
-		return
+	if slot and C_ActionBar_GetActionCooldown then
+		local info = C_ActionBar_GetActionCooldown(slot)
+		if info then
+			if info.isActive and not (ignoreGCD and info.isOnGCD == true) then
+				return true, C_ActionBar_GetActionCooldownDuration and C_ActionBar_GetActionCooldownDuration(slot, ignoreGCD and true or false)
+			end
+			return false
+		end
 	end
-
-	return NS.GetActionCooldown(slot)
-end
-
-function NS.GetSpellCooldownForDisplay(spellID)
-	local startTime, duration, enable, modRate = NS.GetActionCooldownForSpell(spellID)
-	if duration then
-		return startTime, duration, enable, modRate
+	if C_Spell_GetSpellCooldown then
+		local info = C_Spell_GetSpellCooldown(spellID)
+		if info then
+			if info.isActive and not (ignoreGCD and info.isOnGCD == true) then
+				return true, C_Spell_GetSpellCooldownDuration and C_Spell_GetSpellCooldownDuration(spellID, ignoreGCD and true or false)
+			end
+			return false
+		end
 	end
-
-	-- Midnight can return secret C_Spell cooldown values from assisted-combat
-	-- spell IDs, passing those to Cooldown:SetCooldown taints and errors.
-	if NS.IS_MIDNIGHT or not NS.C_Spell_GetSpellCooldown then
-		return
-	end
-
-	local cd = NS.C_Spell_GetSpellCooldown(spellID)
-	if cd and cd.duration and cd.duration > 0 then
-		return cd.startTime, cd.duration, cd.isEnabled, cd.modRate
-	end
+	return nil
 end
 
 -- ---------------------------------------------------------------------
@@ -116,201 +126,162 @@ local COOLDOWN_TEXT_FACTOR = 0.28
 local function CooldownFontSizeForIcon(iconSize)
 	iconSize = iconSize or 40
 	local scale = (NS.db and NS.db.cooldownTextScale) or 1.0
-	return math.max(6, math_floor(iconSize * COOLDOWN_TEXT_FACTOR * scale + 0.5))
+	return math_max(6, math_floor(iconSize * COOLDOWN_TEXT_FACTOR * scale + 0.5))
 end
 
--- Midnight cooldown digits may live on GetRegions(), not GetCountdownFontString().
--- Cache Cooldown.Text = Cooldown:GetRegions() at frame build time.
+-- The countdown digits are a FontString region of the Cooldown frame. Prefer
+-- GetCountdownFontString, fall back to scanning regions. Cached on the frame.
 local function ResolveCooldownText(cooldown)
-	if not cooldown then
-		return nil
-	end
 	if cooldown._bbaCooldownText then
 		return cooldown._bbaCooldownText
 	end
-	if cooldown.Text then
-		cooldown._bbaCooldownText = cooldown.Text
-		return cooldown.Text
+	local fs = cooldown.Text
+	if not fs and cooldown.GetCountdownFontString then
+		fs = cooldown:GetCountdownFontString()
 	end
-	if cooldown.GetCountdownFontString then
-		local fs = cooldown:GetCountdownFontString()
-		if fs then
-			cooldown._bbaCooldownText = fs
-			cooldown.Text = fs
-			return fs
-		end
-	end
-	if cooldown.GetRegions then
-		local num = cooldown.GetNumRegions and cooldown:GetNumRegions() or 0
-		if num > 0 then
-			for i = 1, num do
-				local r = select(i, cooldown:GetRegions())
-				if r and r.GetObjectType and r:GetObjectType() == "FontString" then
-					cooldown._bbaCooldownText = r
-					cooldown.Text = r
-					return r
-				end
+	if not fs then
+		for i = 1, cooldown:GetNumRegions() do
+			local r = select(i, cooldown:GetRegions())
+			if r and r:GetObjectType() == "FontString" then
+				fs = r
+				break
 			end
 		end
-		local fs = cooldown:GetRegions()
-		if fs and fs.GetObjectType and fs:GetObjectType() == "FontString" then
-			cooldown._bbaCooldownText = fs
-			cooldown.Text = fs
-			return fs
-		end
 	end
-	return nil
+	if fs then
+		cooldown._bbaCooldownText = fs
+		cooldown.Text = fs
+	end
+	return fs
 end
 
 function NS.BindCooldownText(cooldown)
-	ResolveCooldownText(cooldown)
+	if cooldown then
+		ResolveCooldownText(cooldown)
+	end
 end
 
-function NS.ApplyCooldownTextAppearance(cooldown, iconSize, opts)
+-- Resizes the countdown FontString, keeping its own font face and flags.
+-- Returns false when the FontString doesn't exist yet.
+local function ApplyCooldownFontNow(cooldown, fontSize)
+	local fs = ResolveCooldownText(cooldown)
+	if not fs then
+		cooldown._bbaCooldownTextKey = nil
+		return false
+	end
+	cooldown._bbaCooldownTextKey = fontSize
+	local path, _, flags = fs:GetFont()
+	if not path then
+		path, _, flags = NumberFontNormal:GetFont()
+	end
+	fs:SetFont(path or "Fonts\\FRIZQT__.TTF", fontSize, flags or "OUTLINE")
+	if fs.SetTextScale then
+		fs:SetTextScale(1)
+	end
+	return true
+end
+
+-- Sizes the countdown digits for an icon. force skips the "already this size" check.
+function NS.ApplyCooldownTextAppearance(cooldown, iconSize, force)
 	if not cooldown then
 		return
 	end
-	opts = opts or {}
-	iconSize = iconSize or 40
 	local fontSize = CooldownFontSizeForIcon(iconSize)
-	if not opts.force and cooldown._bbaCooldownTextKey == fontSize then
+	if not force and cooldown._bbaCooldownTextKey == fontSize then
 		return
 	end
-
-	local function applyNow()
-		local fs = ResolveCooldownText(cooldown)
-		if not fs then
-			cooldown._bbaCooldownTextKey = nil
-			return
-		end
-
-		cooldown._bbaCooldownTextKey = fontSize
-		-- Keep the FontString's own font and flags, only resize it.
-		local path, _, flags = fs:GetFont()
-		if not path then
-			path, _, flags = NumberFontNormal:GetFont()
-		end
-		fs:SetFont(path or "Fonts\\FRIZQT__.TTF", fontSize, flags or "OUTLINE")
-		if fs.SetTextScale then
-			fs:SetTextScale(1)
-		end
-	end
-
-	if opts.defer then
-		NS.C_Timer_After(0, applyNow)
-	else
-		applyNow()
-		if not cooldown._bbaCooldownText then
-			NS.C_Timer_After(0, applyNow)
-		end
+	if not ApplyCooldownFontNow(cooldown, fontSize) then
+		-- The countdown FontString can appear a frame after the template builds.
+		NS.C_Timer_After(0, function()
+			ApplyCooldownFontNow(cooldown, fontSize)
+		end)
 	end
 end
 
+-- Runs when a cooldown goes from hidden to shown. Deferred one frame so it runs
+-- after the template's own show handling, forced because the template may have
+-- reset the font. This used to be an OnShow hook, but since 12.1.x a Cooldown with
+-- any addon script handler refuses secret DurationObjects, so the cooldown frames
+-- carry no scripts and the render path calls this on the show transition instead.
 local function RefreshCooldownFontForFrame(frame, isMain)
-	if not frame or not frame.cooldown or not frame.cooldown:IsShown() then
+	if not frame or not frame.cooldown then
 		return
 	end
 	if not isMain and not (NS.db and NS.db.companionCooldownNumbers) then
 		return
 	end
-	NS.ApplyCooldownTextAppearance(frame.cooldown, frame:GetWidth() or (NS.db and NS.db.buttonSize) or 40, {
-		isMain = isMain,
-		force = true,
-		defer = true,
-	})
+	local cooldown = frame.cooldown
+	local size = frame:GetWidth() or (NS.db and NS.db.buttonSize) or 40
+	NS.C_Timer_After(0, function()
+		if cooldown._bbaSwipeOn then
+			ApplyCooldownFontNow(cooldown, CooldownFontSizeForIcon(size))
+		end
+	end)
 end
 
-function NS.RefreshMainCooldownFont(b)
-	RefreshCooldownFontForFrame(b, true)
+-- Records which icon owns a cooldown so the show transition can resize its digits.
+-- Plain fields on the cooldown, never a script handler (see above).
+function NS.RegisterCooldownFontHost(cooldown, host, isMain)
+	if cooldown then
+		cooldown._bbaFontHost = host
+		cooldown._bbaFontIsMain = isMain and true or false
+	end
 end
 
-function NS.RefreshCompanionCooldownFont(frame)
-	RefreshCooldownFontForFrame(frame, false)
+-- IsShown() on a Cooldown holding a secret duration returns a secret boolean, so
+-- the show transition is tracked in a plain field the render paths keep current.
+local function ShowCooldown(cd)
+	cd:Show()
+	local wasOn = cd._bbaSwipeOn
+	cd._bbaSwipeOn = true
+	if not wasOn and cd._bbaFontHost then
+		RefreshCooldownFontForFrame(cd._bbaFontHost, cd._bbaFontIsMain)
+	end
 end
+-- SafeSetCooldown above is defined before this local exists.
+NS.ShowCooldownWithFont = ShowCooldown
 
 -- Blizzard's CooldownFrameTemplate ships a fixed small countdown font, scale it with
 -- the icon so large buttons don't show tiny "12.3" text lost in the swipe.
-function NS.ApplyCooldownFontSize(cooldown, size, isMain)
-	NS.ApplyCooldownTextAppearance(cooldown, size, { isMain = isMain })
+function NS.ApplyCooldownFontSize(cooldown, size)
+	NS.ApplyCooldownTextAppearance(cooldown, size)
 end
 
 -- ---------------------------------------------------------------------
--- Companion readiness rendering
+-- Swipe rendering
 -- ---------------------------------------------------------------------
 
--- Shared secret-safe cooldown swipe renderer for the companion icons (interrupt +
--- interrupt/defensive). Renders the swipe onto `cd` and returns readiness:
+-- Draws the swipe for a spell from its DurationObject, or clears it. Returns the
+-- tri-state from NS.GetCooldownState. The font refresh only runs on the hidden to
+-- shown transition, so the per-tick path never schedules timers.
+function NS.RenderSpellCooldown(cd, spellID, ignoreGCD)
+	local active, durObj = NS.GetCooldownState(spellID, ignoreGCD)
+	if active and durObj then
+		cd:SetCooldownFromDurationObject(durObj)
+		ShowCooldown(cd)
+	else
+		NS.ClearCooldown(cd)
+	end
+	return active
+end
+
+-- Companion readiness (interrupt, soothe, defensives, gap closer). Renders the
+-- swipe onto `cd` and returns:
 --   true  = ready (off cooldown)
 --   false = on cooldown
---   nil   = unknown (off-bar on Midnight, where reading the number isn't secret-safe)
+--   nil   = unknown (no spell, or the spell was not found)
+-- Callers that light a glow must require `== true` so unknown never reads as ready.
 function NS.RenderCooldownReadiness(cd, spellID)
 	if not cd then
 		return nil
 	end
 	if not spellID then
-		cd:Clear()
-		cd:Hide()
+		NS.ClearCooldown(cd)
 		return nil
 	end
-
-	local slot = NS.ResolveActionSlot(spellID)
-	if slot and C_ActionBar_GetActionCooldown then
-		local info = C_ActionBar_GetActionCooldown(slot)
-		if info then
-			if info.isActive then
-				if C_ActionBar_GetActionCooldownDuration then
-					cd:SetCooldownFromDurationObject(C_ActionBar_GetActionCooldownDuration(slot))
-				end
-				cd:Show()
-				NS.RefreshCompanionCooldownFont(cd:GetParent())
-				return false
-			end
-			cd:Clear()
-			cd:Hide()
-			return true
-		end
+	local active = NS.RenderSpellCooldown(cd, spellID, true)
+	if active == nil then
+		return nil
 	end
-
-	-- Spell-based path (Midnight): GetSpellCooldownDuration has MayReturnNothing=true:
-	-- nil = spell is NOT on cooldown (ready), non-nil DurationObject = on cooldown.
-	-- This lets us return confirmed true/false readiness from the off-bar path instead
-	-- of the previous nil-always fallback that caused false-positive interrupt glows
-	-- when the spell was clearly on CD (swipe showed) but readiness was reported unknown.
-	if C_Spell_GetSpellCooldownDuration then
-		local ok, durObj = NS.pcall(C_Spell_GetSpellCooldownDuration, spellID)
-		if ok then
-			if durObj ~= nil then
-				-- Non-nil DurationObject = spell IS on cooldown.
-				cd:SetCooldownFromDurationObject(durObj)
-				cd:Show()
-				NS.RefreshCompanionCooldownFont(cd:GetParent())
-				return false
-			else
-				-- nil = no active cooldown = spell is ready.
-				cd:Clear()
-				cd:Hide()
-				return true
-			end
-		end
-	end
-
-	-- Pre-Midnight only: cooldown numbers are never secret, so off-bar readiness is
-	-- safe to compute. On Midnight we deliberately don't read them (see Constants).
-	if not NS.IS_MIDNIGHT and NS.C_Spell_GetSpellCooldown then
-		local sc = NS.C_Spell_GetSpellCooldown(spellID)
-		if sc and sc.duration ~= nil then
-			local onCd = sc.duration > 1.5 and (sc.startTime or 0) > 0
-			if onCd then
-				if sc.startTime and sc.duration then
-					NS.SafeSetCooldown(cd, sc.startTime, sc.duration, sc.modRate)
-				end
-				return false
-			end
-			cd:Clear()
-			cd:Hide()
-			return true
-		end
-	end
-
-	return nil
+	return not active
 end

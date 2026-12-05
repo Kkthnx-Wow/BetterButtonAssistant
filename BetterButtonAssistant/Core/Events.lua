@@ -41,8 +41,10 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		return
 	end
 	if NS.type(handler) == "table" then
+		-- Isolated, so one module's error doesn't skip the handlers after it.
+		local onError = geterrorhandler()
 		for i = 1, #handler do
-			handler[i](...)
+			xpcall(handler[i], onError, ...)
 		end
 	else
 		handler(...)

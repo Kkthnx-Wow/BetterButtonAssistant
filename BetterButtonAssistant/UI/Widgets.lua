@@ -47,6 +47,10 @@ function NS.SkinButton(b)
 	-- compound into a smaller intersection shape.
 	if b.iconMask then
 		b.icon:RemoveMaskTexture(b.iconMask)
+		-- The flash was masked by it too, a leftover mask would clip it wrong.
+		if b.flash then
+			pcall(b.flash.RemoveMaskTexture, b.flash, b.iconMask)
+		end
 		b.iconMask:Hide()
 		b.iconMask = nil
 	end
@@ -111,21 +115,19 @@ function NS.LayoutIconFrameSkin(b, size, showBorder)
 		b.cooldown:ClearAllPoints()
 		b.cooldown:SetPoint("TOPLEFT", b.icon, "TOPLEFT", insetLeft, -insetLeft)
 		b.cooldown:SetPoint("BOTTOMRIGHT", b.icon, "BOTTOMRIGHT", -insetRight, insetRight)
-		NS.ApplyCooldownTextAppearance(b.cooldown, size, { isMain = b.isMainSuggestion })
+		NS.ApplyCooldownTextAppearance(b.cooldown, size)
 	end
 end
 
--- Scales the companion cooldown swipe inset + countdown font to the icon size.
+-- Re-skins a companion icon (border, mask, swipe inset) and sizes its countdown
+-- font. Layout passes only run from settings and spec changes, so this always
+-- re-applies: a size memo here used to swallow Show Border toggles.
 function NS.LayoutCompanionCooldown(f, size)
 	if not f or not f.cooldown then
 		return
 	end
 	size = size or f:GetWidth() or 40
-	local skinDirty = f._cooldownLayoutSize ~= size
-	if skinDirty then
-		f._cooldownLayoutSize = size
-		NS.LayoutIconFrameSkin(f, size, NS.db and NS.db.showBorder)
-	end
+	NS.LayoutIconFrameSkin(f, size, NS.db and NS.db.showBorder)
 	if NS.db and NS.db.companionCooldownNumbers then
 		NS.ApplyCooldownFontSize(f.cooldown, size)
 	end
@@ -380,6 +382,11 @@ function NS.SetGlowShown(b, shown, mode)
 	shown = not not shown
 	mode = mode or "proc"
 	if b._glowActive == shown and (not shown or b._glowMode == mode) then
+		-- Already glowing: still follow combat transitions, or a companion glow that
+		-- started out of combat stays frozen through the whole fight.
+		if shown then
+			SyncGlowAnim(b._glowFrame)
+		end
 		return
 	end
 	if shown then
@@ -419,26 +426,32 @@ function NS.UpdateMainGlow(b, spellID, visibleEnough)
 	else
 		NS.SetGlowShown(b, false)
 	end
-
-	-- Keep the crawl frozen out of combat even when SetGlowShown early-outs
-	-- (already glowing in the same mode) across a combat transition.
-	if b._glowActive then
-		SyncGlowAnim(b._glowFrame)
-	end
 end
 
 -- True if the given spell (or its base form) currently has an active proc glow.
 function NS.IsSpellGlowing(spellID)
-	if not spellID then
+	-- Secret IDs cannot be table keys, compared, or resolved to variants.
+	if not spellID or (issecretvalue and issecretvalue(spellID)) then
 		return false
+	end
+	-- Ask the client directly when possible. It survives a /reload mid-proc and
+	-- can't get stuck when an override changes between SHOW and HIDE.
+	local isOverlayed = NS.C_SpellActivationOverlay_IsSpellOverlayed
+	if isOverlayed then
+		if isOverlayed(spellID) then
+			return true
+		end
+		local displayID = NS.GetDisplaySpellID and NS.GetDisplaySpellID(spellID)
+		if displayID and displayID ~= spellID and not (issecretvalue and issecretvalue(displayID))
+			and isOverlayed(displayID) then
+			return true
+		end
+		local base = NS.FindBaseSpellByID and NS.FindBaseSpellByID(spellID)
+		return base ~= nil and base ~= spellID and isOverlayed(base) or false
 	end
 	local glowing = NS.GlowingSpells
 	if glowing[spellID] then
 		return true
-	end
-	-- Secret IDs cannot be compared or resolved to display/base variants.
-	if issecretvalue and issecretvalue(spellID) then
-		return false
 	end
 	local displayID = NS.GetDisplaySpellID and NS.GetDisplaySpellID(spellID)
 	if displayID and displayID ~= spellID and glowing[displayID] then
@@ -503,46 +516,75 @@ local function MatchKeyPressAndFlash(chord)
 	end
 end
 
--- Enable/disable the detector to match the flashOnKeyPress setting. Propagates keyboard
--- input so the game still receives every key, we only watch, never swallow.
-function NS.UpdateKeyPressFlash()
-	local on = NS.db and NS.db.flashOnKeyPress
-	if on and not keyPressFrame then
-		keyPressFrame = NS.CreateFrame("Frame", nil, NS.UIParent)
-		keyPressFrame:SetPropagateKeyboardInput(true)
-		keyPressFrame:SetScript("OnKeyDown", function(_, key)
-			-- Bare modifier presses can't match a bind, skip them cheaply.
-			if key == "LSHIFT" or key == "RSHIFT" or key == "LCTRL" or key == "RCTRL" or key == "LALT" or key == "RALT" then
-				return
-			end
-			if NS.CreateKeyChordStringUsingMetaKeyState then
-				MatchKeyPressAndFlash(NS.CreateKeyChordStringUsingMetaKeyState(key))
-			end
-		end)
-		keyPressFrame:SetScript("OnUpdate", function(_, elapsed)
-			mousePollAccum = mousePollAccum + elapsed
-			if mousePollAccum < 0.05 then
-				return
-			end
-			mousePollAccum = 0
-			if not NS.IsMouseButtonDown or not NS.CreateKeyChordStringUsingMetaKeyState then
-				return
-			end
-			for i = 1, #KEYPRESS_MOUSE_BUTTONS do
-				local btn = KEYPRESS_MOUSE_BUTTONS[i]
-				local down = NS.IsMouseButtonDown(btn.api)
-				if down and not prevMouseDown[i] then
-					MatchKeyPressAndFlash(NS.CreateKeyChordStringUsingMetaKeyState(btn.token))
-				end
-				prevMouseDown[i] = down
-			end
-		end)
+local MODIFIER_KEYS = { LSHIFT = true, RSHIFT = true, LCTRL = true, RCTRL = true, LALT = true, RALT = true }
+
+local function OnKeyPressDown(_, key)
+	-- Bare modifier presses can't match a bind, skip them cheaply.
+	if MODIFIER_KEYS[key] or not NS.CreateKeyChordStringUsingMetaKeyState then
+		return
 	end
-	if keyPressFrame then
-		keyPressFrame:EnableKeyboard(on and true or false)
-		keyPressFrame:SetShown(on and true or false)
+	MatchKeyPressAndFlash(NS.CreateKeyChordStringUsingMetaKeyState(key))
+end
+
+local function OnMousePoll(_, elapsed)
+	mousePollAccum = mousePollAccum + elapsed
+	if mousePollAccum < 0.05 then
+		return
+	end
+	mousePollAccum = 0
+	if not NS.IsMouseButtonDown or not NS.CreateKeyChordStringUsingMetaKeyState then
+		return
+	end
+	for i = 1, #KEYPRESS_MOUSE_BUTTONS do
+		local btn = KEYPRESS_MOUSE_BUTTONS[i]
+		local down = NS.IsMouseButtonDown(btn.api)
+		if down and not prevMouseDown[i] then
+			MatchKeyPressAndFlash(NS.CreateKeyChordStringUsingMetaKeyState(btn.token))
+		end
+		prevMouseDown[i] = down
 	end
 end
+
+-- Builds the detector once. EnableKeyboard is IsProtectedFunction and
+-- SetPropagateKeyboardInput HasRestrictions in 12.0.7, so both are called here
+-- exactly once and only out of combat. After that the setting only shows/hides it.
+-- Parented to the anchor frame, so the keyboard hook and the mouse poll stop
+-- whenever the button is hidden, instead of running every frame forever.
+local function CreateKeyPressFrame()
+	local f = NS.CreateFrame("Frame", nil, NS.frame)
+	f:SetPropagateKeyboardInput(true)
+	f:EnableKeyboard(true)
+	f:SetScript("OnKeyDown", OnKeyPressDown)
+	f:SetScript("OnUpdate", OnMousePoll)
+	f:Hide()
+	return f
+end
+
+-- Match the detector to the flashOnKeyPress setting. Keyboard input propagates, so
+-- the game still receives every key, we only watch, never swallow.
+function NS.UpdateKeyPressFlash()
+	local on = NS.db and NS.db.flashOnKeyPress and true or false
+	if on and not keyPressFrame then
+		if NS.InCombatLockdown() then
+			-- Retried by the PLAYER_REGEN_ENABLED handler below.
+			NS.keyPressFlashPending = true
+			return
+		end
+		keyPressFrame = CreateKeyPressFrame()
+	end
+	NS.keyPressFlashPending = nil
+	if keyPressFrame then
+		keyPressFrame:SetShown(on)
+	end
+end
+
+NS.Events.Register({
+	PLAYER_REGEN_ENABLED = function()
+		if NS.keyPressFlashPending then
+			NS.UpdateKeyPressFlash()
+		end
+	end,
+})
 
 -- ---------------------------------------------------------------------
 -- Companion icons + tooltips
@@ -577,8 +619,17 @@ function NS.CompanionSpellTooltipTitle(spellID, fallback)
 	return fallback
 end
 
+-- Same rule as the main button (UpdateMouseState): mouse while unlocked or when
+-- tooltips are on, otherwise click-through so icons don't eat world clicks.
+NS.CompanionMouseFrames = {}
+
+function NS.CompanionWantsMouse()
+	return NS.db and ((not NS.db.locked) or NS.db.showTooltip) and true or false
+end
+
 function NS.SetupCompanionTooltip(f, titleFn, bodyFn)
-	f:EnableMouse(true)
+	NS.CompanionMouseFrames[#NS.CompanionMouseFrames + 1] = f
+	f:EnableMouse(NS.CompanionWantsMouse())
 	f:SetScript("OnEnter", function(self)
 		local tip = NS.GameTooltip
 		if not tip or tip:IsForbidden() then return end
@@ -622,9 +673,9 @@ function NS.BuildCompanionIcon(parent, size)
 	f.cooldown:SetDrawEdge(false)
 	f.cooldown:SetDrawBling(false)
 	NS.BindCooldownText(f.cooldown)
-	f.cooldown:HookScript("OnShow", function()
-		NS.RefreshCompanionCooldownFont(f)
-	end)
+	-- No script handlers on the cooldown: 12.1.x refuses secret DurationObjects
+	-- on a Cooldown that has any.
+	NS.RegisterCooldownFontHost(f.cooldown, f, false)
 	NS.ApplyCompanionCooldownNumbers(f)
 
 	-- BuildIconFrameSkin must precede AttachProcGlow (LCG anchors to frameOverlay level).
@@ -674,6 +725,7 @@ local function GetPooledPowerType(spellID)
 	end
 
 	local result = false
+	local sawSecret = false
 	if C_Spell_GetSpellPowerCost then
 		local costs = C_Spell_GetSpellPowerCost(spellID)
 		if type(costs) == "table" then
@@ -681,6 +733,9 @@ local function GetPooledPowerType(spellID)
 				local entry = costs[i]
 				local ptype = entry and entry.type
 				local cost = entry and entry.cost
+				if issecretvalue and (issecretvalue(ptype) or issecretvalue(cost)) then
+					sawSecret = true
+				end
 				-- Midnight: power cost fields can be secret in combat, never compare.
 				if ptype and not (issecretvalue and issecretvalue(ptype))
 					and ptype >= 0 and ptype ~= POOL_EXCLUDED_POWER
@@ -692,7 +747,10 @@ local function GetPooledPowerType(spellID)
 		end
 	end
 
-	NS.PoolPowerCache[spellID] = result
+	-- A secret cost hides the answer, so don't memoize a "no pool" read from it.
+	if result or not sawSecret then
+		NS.PoolPowerCache[spellID] = result
+	end
 	return result
 end
 
@@ -789,9 +847,7 @@ function NS.CreateSuggestionButton(parent)
 	b.cooldown:SetAllPoints(b.icon)
 	b.cooldown:SetFrameLevel(b:GetFrameLevel())
 	NS.BindCooldownText(b.cooldown)
-	b.cooldown:HookScript("OnShow", function()
-		NS.RefreshMainCooldownFont(b)
-	end)
+	NS.RegisterCooldownFontHost(b.cooldown, b, true)
 
 	-- Blizzard icon-frame art (dark slot backing + metal border on a dedicated overlay
 	-- a few levels up, so the border always draws above the cooldown swipe instead of
